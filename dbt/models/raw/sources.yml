@@ -3,19 +3,53 @@ version: 2
 sources:
   - name: raw
     schema: raw
-    description: >-
-      Typed PostgreSQL snapshots loaded by Python into raw, with extraction lineage.
-      Each Extract CLI run creates a new private candidate. dbt reads these sources
-      to build Bronze views, then Silver/Gold. Layer implementation and validation
-      status is recorded in docs/plans/raw-to-gold.md#evidence.
-      Older validated_bronze candidates use the previous layout and cannot be
-      used with these declarations. Extract again to obtain a validated_raw receipt.
+    description: Typed Python snapshots; build/test requires a validated_raw extraction receipt.
     tables:
       - name: customer
-        description: One source customer_id, with extraction lineage; contains private customer data.
+        description: One source customer_id; preserve unknown dimension keys and extraction lineage.
+        data_tests:
+          - snapshot_matches_receipt:
+              arguments:
+                source_table: e_commerce.customer
+        columns:
+          - name: customer_id
+            data_tests: [unique, not_null]
       - name: product
-        description: One source product_code; product identity still requires business validation.
+        description: One source product_code; preserve unknown dimension keys and extraction lineage.
+        data_tests:
+          - snapshot_matches_receipt:
+              arguments:
+                source_table: e_commerce.product
+        columns:
+          - name: product_code
+            data_tests: [unique, not_null]
       - name: region
-        description: One source region_code.
+        description: One source region_code; preserve unknown dimension keys and extraction lineage.
+        data_tests:
+          - snapshot_matches_receipt:
+              arguments:
+                source_table: e_commerce.region
+        columns:
+          - name: region_code
+            data_tests: [unique, not_null]
       - name: ecom_sales
-        description: One source row_id; order_id is not the line key.
+        description: One source row_id; preserve unknown dimension keys and extraction lineage.
+        data_tests:
+          - snapshot_matches_receipt:
+              arguments:
+                source_table: e_commerce.ecom_sales
+        columns:
+          - name: row_id
+            data_tests: [unique, not_null]
+          - name: order_id
+            data_tests: [not_null]
+          - name: order_date
+            data_tests: [not_null]
+          - name: customer_id
+            data_tests: [not_null]
+          - name: region_code
+            data_tests: [not_null]
+          - name: product_code
+            data_tests: [not_null]
+          - name: quantity
+            data_tests: [not_null]
