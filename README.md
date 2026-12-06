@@ -4,7 +4,7 @@ Dự án học **dbt và tư duy phân tích kinh doanh** từ dữ liệu bán 
 
 Mỗi đầu ra đi theo một chuỗi có thể kiểm chứng: **câu hỏi business → định nghĩa metric và grain → dbt models/tests → SQL và bằng chứng → insight, hành động đề xuất và cách kiểm chứng**.
 
-**Trạng thái 24/10/2026:** Docker và luồng CSV → PostgreSQL → DuckDB raw đã chạy; 4 dbt Bronze views đã build và đối soát đủ 100.889 dòng với raw. **dbt data tests, Silver/Gold, business analyses và báo cáo insight chưa triển khai.** Xem [Bronze review](docs/plans/raw-to-gold.md#evidence). Các câu hỏi và outputs dưới đây là mục tiêu của dự án.
+**Trạng thái 06/12/2026:** Docker/CSV → PostgreSQL → DuckDB raw và 4 dbt Bronze views đã có. Guarded `DbtBuild`/`DbtTest` đã kiểm trên bản sao snapshot 24/10 (100.889 dòng): **4 models success, 35 data tests pass**; 20 nhóm fixture ingestion/dbt đạt. Silver có 4 drafts đang disabled, chưa hoàn thiện; Gold, analyses, insight, publication, Streamlit và DAG chưa triển khai. Xem [evidence](docs/plans/raw-to-gold.md#evidence).
 
 ## Những vấn đề kinh doanh cần làm rõ
 
@@ -21,9 +21,9 @@ Business roles trong plan là giả định học tập. Chưa có nghiên cứu
 
 ## Từ dữ liệu tới bằng chứng
 
-![Business questions, dbt models, tests và evidence; raw và Bronze views đã có; tests, Silver/Gold đang lên kế hoạch](docs/diagrams/data-flow.svg)
+![Business questions, dbt models, tests và evidence; raw và Bronze views đã có; raw/Bronze tests đã có; Silver/Gold đang lên kế hoạch](docs/diagrams/data-flow.svg)
 
-Luồng dữ liệu hiện tại: **CSV bootstrap → PostgreSQL source → Python consistent snapshot → DuckDB raw → dbt Bronze views**. Phần tiếp theo: **dbt tests → Silver → Gold → analyses/báo cáo**. dbt biến đổi dữ liệu trong DuckDB; PostgreSQL giữ nguồn, Docker đóng gói môi trường chạy.
+Luồng dữ liệu hiện tại: **CSV bootstrap → PostgreSQL source → Python consistent snapshot → DuckDB raw → dbt Bronze views**. Phần tiếp theo: **Silver + tests → Gold + tests → analyses/báo cáo**. dbt biến đổi dữ liệu trong DuckDB; PostgreSQL giữ nguồn, Docker đóng gói môi trường chạy.
 
 Tests bảo vệ kết luận: đúng grain, không mất hoặc nhân dòng khi join, totals khớp xuyên lớp, unknown/null coverage được công bố. Một lần dbt debug thành công chưa chứng minh metric hoặc insight đúng.
 
@@ -31,14 +31,14 @@ Tests bảo vệ kết luận: đúng grain, không mất hoặc nhân dòng khi
 
 | Lớp / đường dẫn | Vai trò | Trạng thái |
 | --- | --- | --- |
-| `dbt/models/raw/` | Khai báo 4 bảng Python đã nạp; source docs/tests và lineage | Có raw source declarations; mở rộng tests tiếp theo |
-| `dbt/models/bronze/` | Explicit source projections, giữ grain/values/lineage bằng dbt views | 4 views + lineage macro đã kiểm; dbt data tests chưa triển khai |
-| `dbt/models/silver/` | Staging, chuẩn hóa có quy tắc, LEFT JOIN, unknown flags và order grain | Models đang plan |
+| `dbt/models/raw/` | Khai báo 4 bảng Python đã nạp; source docs/tests và lineage | Có source declarations + keys/required fields/snapshot tests |
+| `dbt/models/bronze/` | Explicit source projections, giữ grain/values/lineage bằng dbt views | 4 views + lineage; keys/exact rows/types/control totals tests đã đạt |
+| `dbt/models/silver/` | Staging, chuẩn hóa có quy tắc, LEFT JOIN, unknown flags và order grain | Có 4 drafts disabled, chưa hoàn thiện/build/đối soát |
 | `dbt/models/gold/` | Facts line/order, monthly/product marts; RFM/basket sau khi đủ điều kiện | Models đang plan |
 | `dbt/analyses/` | SQL trả lời business questions và drill-down | Chưa có analyses; dbt build không tự thực thi chúng |
 | `analysis/reports/` | Phát hiện, evidence, tác động/quy mô, hành động đề xuất và giới hạn | Chưa có báo cáo |
 
-Mốc gần nhất là [Raw/Bronze tests → Silver → Gold](docs/plans/raw-to-gold.md), rồi `fct_order_lines` và `fct_orders`. B01/B02 có thể dùng facts + analyses; chỉ tạo mart riêng khi có nhu cầu dùng lại. Ưu tiên monthly/product trước RFM/basket.
+Raw/Bronze checkpoint đã đạt; mốc tiếp theo là [Silver staging/enrichment → Gold line facts/marts](docs/plans/raw-to-gold.md#silver). `fct_orders` chỉ sau order contract. B01/B02 có thể dùng facts + analyses; chỉ tạo mart riêng khi có nhu cầu dùng lại. Ưu tiên monthly/product trước RFM/basket.
 
 ![Grain và models dự kiến gắn với từng nhóm câu hỏi business](docs/diagrams/model-flow.svg)
 
@@ -65,11 +65,11 @@ Quy tắc metric/grain chi tiết nằm trong [data modeling](docs/data-modeling
 
 ![Kiến trúc PostgreSQL, Python, DuckDB, dbt, Docker và shared Airflow; phân biệt phần đã chạy với phần dự kiến](docs/diagrams/architecture.svg)
 
-Sơ đồ thể hiện Docker runtime chứa Python/DuckDB/dbt; PostgreSQL và Airflow thuộc platform dùng chung. **Luồng đã chạy tới 4 Bronze views**; dbt data tests, Silver/Gold, publication và DAG là bước tiếp theo. [Ảnh PNG](docs/diagrams/architecture.png) · [SVG có thể chỉnh sửa](docs/diagrams/architecture.svg) · [Nguồn logo](docs/diagrams/tech-logos.json).
+Sơ đồ thể hiện Docker runtime chứa Python/DuckDB/dbt; PostgreSQL và Airflow thuộc platform dùng chung. **Luồng đã chạy tới 4 Bronze views và 35 dbt data tests**; Silver/Gold, publication và DAG là bước tiếp theo. Sơ đồ thể hiện topology; bảng trạng thái và evidence ghi tiến độ mới nhất. [Ảnh PNG](docs/diagrams/architecture.png) · [SVG có thể chỉnh sửa](docs/diagrams/architecture.svg) · [Nguồn logo](docs/diagrams/tech-logos.json).
 
 - **PostgreSQL + Python:** bootstrap 4 CSV và ledger trong transaction; retry baseline trả skipped; extractor đọc một snapshot nhất quán qua reader riêng.
 - **DuckDB + Docker:** candidate/file/volumes riêng, precision và lineage; đối soát hash/counts/nulls/totals, mở lại read-only. Image đã build lại và 12 synthetic integration checks đã đạt ngày 24/10/2026.
-- **Bước sau:** bổ sung source/model data tests cho Bronze đã viết, rồi Silver/Gold; đường chạy dbt có guard/lock/resource budget; Gold publication trước serving liên tục. DAG Airflow, CDC và dashboard là backlog sau các mốc phân tích đầu.
+- **Build/test đã có:** `DbtBuild`/`DbtTest` chọn explicit extraction ID, kiểm receipt/raw, copy private, giữ lock/resource caps, kiểm expected test execution và không đổi raw/last-good build khi lỗi. **Bước sau:** Silver/Gold và Gold-only publication trước serving liên tục. DAG Airflow, CDC và dashboard là backlog sau các mốc phân tích đầu.
 
 Các kiểm tra ingestion là evidence kỹ thuật, chưa phải business findings. Kiến trúc hiện tại phục vụ mục tiêu học tách source/analytics, chưa có benchmark chứng minh vượt trội về hiệu năng. Không thêm service vào chặng phân tích chỉ để tăng số công cụ.
 
@@ -77,13 +77,15 @@ Các kiểm tra ingestion là evidence kỹ thuật, chưa phải business findi
 
 Hai plan chính: **business questions** để chọn trọng tâm, **raw → Gold** để thực hành theo contracts và tests. Records bootstrap/extract/Bronze review đã được gộp trong plan kỹ thuật.
 
+Ngày 29/10 đã [đối chiếu code VN_commerce](docs/plans/raw-to-gold.md#comparison): ưu tiên dbt tests/fixtures, quality/metadata marts, Gold contracts và guarded refresh/publish; giữ source typed, grain sales line và Bronze views. Tests raw/Bronze và guarded build/test đã triển khai ngày 06/12; Silver/Gold, CI và publish vẫn theo plan.
+
 | Mục tiêu | Đọc |
 | --- | --- |
 | Định hướng business → metrics → dbt → insight | [Business questions và metric contracts](docs/plans/business-questions.md) |
 | Thứ tự triển khai, clean, macros/tests và checkpoint | [Plan raw → Gold](docs/plans/raw-to-gold.md) |
 | Câu hỏi, định nghĩa và điều kiện kết luận | [Business context](docs/context.md), [data modeling](docs/data-modeling.md) |
 | Tiến độ và checkpoint | [Roadmap](docs/roadmap.md) |
-| Setup/check runtime, PostgreSQL/DataGrip | [Docker runbook](docs/docker.md) |
+| Setup/check runtime, PostgreSQL/DataGrip | [Docker runbook](docs/docker.md), [sổ lệnh Notepad](docs/docker-commands.txt) |
 | Thành phần, flow, writer và recovery | [Architecture](docs/architecture.md) |
 | Mở rộng sau các mốc phân tích | [Airflow](docs/airflow-docker.md), [CDC](docs/cdc-plan.md) |
 

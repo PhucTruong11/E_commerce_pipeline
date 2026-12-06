@@ -1,10 +1,16 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Build','Check','DbtDebug','Versions','Bootstrap','Extract')][string]$Action = 'Check',
+    [ValidateSet('Build','Check','DbtDebug','Versions','Bootstrap','Extract','DbtBuild','DbtTest')][string]$Action = 'Check',
     [ValidateSet('reader','owner')][string]$Role = 'reader',
+    [ValidatePattern('^[0-9a-f]{32}$')][string]$ExtractionId,
     [Parameter(Mandatory)][string]$PlatformDir
 )
 $ErrorActionPreference = 'Stop'
+$dbtAction = $Action -in @('DbtBuild','DbtTest')
+if (($dbtAction -and (-not $ExtractionId -or $Role -ne 'reader')) -or
+    (-not $dbtAction -and $ExtractionId)) {
+    throw 'DbtBuild/DbtTest require -ExtractionId and -Role reader; other actions do not take ExtractionId.'
+}
 if (($Action -eq 'Bootstrap' -and $Role -ne 'owner') -or
     ($Action -eq 'Extract' -and $Role -ne 'reader')) {
     throw 'Bootstrap requires -Role owner; Extract requires -Role reader.'
@@ -63,8 +69,10 @@ try {
         & docker compose -f compose.shared.yaml build runtime
     } else {
         $service = if ($Role -eq 'owner') { 'owner' } else { 'runtime' }
-        $command = switch ($Action) { Check { 'check' }; DbtDebug { 'dbt-debug' }; Versions { 'versions' }; Bootstrap { 'bootstrap' }; Extract { 'extract' } }
-        & docker compose -f compose.shared.yaml run --rm --no-deps $service $command
+        $command = switch ($Action) { Check { 'check' }; DbtDebug { 'dbt-debug' }; Versions { 'versions' }; Bootstrap { 'bootstrap' }; Extract { 'extract' }; DbtBuild { 'dbt-build' }; DbtTest { 'dbt-test' } }
+        $runtimeArgs = @($command)
+        if ($dbtAction) { $runtimeArgs += @('--extraction-id', $ExtractionId) }
+        & docker compose -f compose.shared.yaml run --rm --no-deps $service @runtimeArgs
     }
     if ($LASTEXITCODE -ne 0) { throw "Ecom $Action failed." }
 } finally {

@@ -42,8 +42,15 @@ def smoke_duckdb(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['check', 'dbt-debug', 'versions', 'bootstrap', 'extract'], default='check', nargs='?')
+    parser.add_argument('command', choices=['check', 'dbt-debug', 'versions', 'bootstrap', 'extract', 'dbt-build', 'dbt-test'], default='check', nargs='?')
+    parser.add_argument('--extraction-id')
     args = parser.parse_args()
+    if args.command in {'dbt-build', 'dbt-test'}:
+        from scripts.dbt_tasks import run_dbt
+        print(json_text(run_dbt(args.command.removeprefix('dbt-'), args.extraction_id)))
+        return
+    if args.extraction_id:
+        parser.error('--extraction-id is only for dbt-build/dbt-test')
     if args.command in {'bootstrap', 'extract'}:
         if args.command == 'bootstrap':
             from scripts.bootstrap.load_csv import bootstrap

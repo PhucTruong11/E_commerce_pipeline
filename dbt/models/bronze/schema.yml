@@ -1,0 +1,51 @@
+version: 2
+
+models:
+  - name: bronze_customer
+    description: Pass-through view of raw.customer; same grain, values, types and lineage.
+    data_tests:
+      - same_rows_as:
+          arguments:
+            compare_model: source('raw', 'customer')
+      - same_column_types_as:
+          arguments:
+            compare_model: source('raw', 'customer')
+    columns:
+      - name: customer_id
+        data_tests: [unique, not_null]
+  - name: bronze_product
+    description: Pass-through view of raw.product; same grain, values, types and lineage.
+    data_tests:
+      - same_rows_as:
+          arguments:
+            compare_model: source('raw', 'product')
+      - same_column_types_as:
+          arguments:
+            compare_model: source('raw', 'product')
+    columns:
+      - name: product_code
+        data_tests: [unique, not_null]
+  - name: bronze_region
+    description: Pass-through view of raw.region; same grain, values, types and lineage.
+    data_tests:
+      - same_rows_as:
+          arguments:
+            compare_model: source('raw', 'region')
+      - same_column_types_as:
+          arguments:
+            compare_model: source('raw', 'region')
+    columns:
+      - name: region_code
+        data_tests: [unique, not_null]
+  - name: bronze_ecom_sales
+    description: Pass-through view of raw.ecom_sales; same grain, values, types and lineage.
+    data_tests:
+      - same_rows_as:
+          arguments:
+            compare_model: source('raw', 'ecom_sales')
+      - same_column_types_as:
+          arguments:
+            compare_model: source('raw', 'ecom_sales')
+    columns:
+      - name: row_id
+        data_tests: [unique, not_null]

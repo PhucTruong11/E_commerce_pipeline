@@ -1,6 +1,8 @@
 # Chạy môi trường e-commerce bằng Docker
 
-**Môi trường dev đã được triển khai ngày 2026-10-24.** Có runtime Python + psycopg + DuckDB + dbt-duckdb, database/users riêng trên PostgreSQL chung và các lệnh kiểm tra bên dưới. Hai loader đã build, qua 12 kiểm tra fixture sau khi đổi layout và chạy dữ liệu thật thành công: 100.889 dòng PostgreSQL → DuckDB raw, retry bootstrap skipped. 4 Bronze views đã được build/đối soát theo [review](plans/raw-to-gold.md#evidence); chưa có dbt data tests/Silver/Gold/insight hoặc DAG; `dbt debug` chỉ kiểm tra môi trường, không chứng minh pipeline đã chạy.
+[Sổ lệnh để copy vào Notepad](docker-commands.txt) dùng PowerShell 7, chia theo từng việc: kiểm tra, bật PostgreSQL có sẵn, build, bootstrap/extract, audit và dừng có điều kiện. Chỉ copy nhóm cần dùng; không chạy cả file như script. [Kết quả kiểm môi trường ngày 26/10/2026](#8-kiểm-môi-trường-ngày-26102026) ở cuối trang.
+
+**Môi trường dev đã được triển khai ngày 2026-10-24.** Có runtime Python + psycopg + DuckDB + dbt-duckdb, database/users riêng trên PostgreSQL chung và các lệnh kiểm tra bên dưới. Hai loader đã build, qua 12 kiểm tra fixture sau khi đổi layout và chạy dữ liệu thật thành công: 100.889 dòng PostgreSQL → DuckDB raw, retry bootstrap skipped. 4 Bronze views đã được build/đối soát theo [review](plans/raw-to-gold.md#evidence); ngày 06/12 raw/Bronze có thêm 35 dbt tests và guarded build/test đã đạt; Silver/Gold/insight và DAG chưa triển khai; `dbt debug` chỉ kiểm tra môi trường, không chứng minh pipeline đã chạy.
 
 ## 1. Hiểu đúng thành phần đang dùng
 
@@ -33,11 +35,11 @@ Mở Docker Desktop trước. Với platform trên máy maintainer, chỉ bật 
 
 ```powershell
 Set-Location 'D:\Dev\Project\airflow-platform'
-docker compose --env-file .env -f compose.yaml -f compose.laplaptech.yaml up -d --no-deps warehouse-laplaptech
+docker compose --env-file .env -f compose.yaml -f compose.laplaptech.yaml start --wait --wait-timeout 60 warehouse-laplaptech
 docker compose --env-file .env -f compose.yaml -f compose.laplaptech.yaml ps warehouse-laplaptech
 ```
 
-Chờ `healthy`. Các lệnh CLI môi trường yêu cầu **shared scheduler đang tắt** để tránh Airflow đồng thời nhận job ngoài cửa sổ kiểm tra thủ công. Không tắt một platform đang có task của project khác: dùng Manager để drain/off trước khi chuyển sang cửa sổ CLI. Khi tích hợp DAG sau này, dùng `BudgetDockerOperator`; không cần tắt scheduler để chạy qua Airflow.
+Lệnh `start` dùng container đã có, không recreate shared service; chỉ dùng khi đủ ngân sách và không có thao tác thay shared services đồng thời. Máy mới chưa có container phải onboard theo platform trước, không tự tạo lại database/users của máy đang dùng. Chờ `healthy`. Các lệnh CLI môi trường yêu cầu **shared scheduler đang tắt** để tránh Airflow đồng thời nhận job ngoài cửa sổ kiểm tra thủ công. Platform hiện không có Manager web riêng: người vận hành phối hợp pause lịch bằng Airflow UI, chờ mọi queued/running runs/tasks và runtime containers kết thúc, kiểm clients SQL ngoài Airflow rồi mới dừng scheduler/chuyển sang cửa sổ CLI. Không tự tắt công việc project khác. Khi tích hợp DAG sau này, dùng `BudgetDockerOperator`; không cần tắt scheduler để chạy qua Airflow.
 
 Người clone chưa có platform phải đọc quy ước của platform mình đang dùng và cấp DB/roles theo phần dưới. **Compose standalone cho người chưa có shared platform chưa được triển khai.** Không chạy bootstrap LapLapTech để ghi đè workspace chung.
 
@@ -77,7 +79,7 @@ $ecomPlatformDir = 'D:\Dev\Project\airflow-platform'
 
 `Check` xác thực mật khẩu qua TCP, đúng database/user, role không có quyền admin, schema ACL; thử ghi/đọc DuckDB và các volume bằng dữ liệu tổng hợp rồi xóa file thử. Nó không đọc/in các dòng khách hàng. Trước bootstrap có `source_tables: 0`, sau bootstrap thành công phải có 4 bảng. `input_files_present: false` nghĩa thiếu CSV local, không phải PostgreSQL lỗi.
 
-`DbtDebug` dùng DuckDB tạm trong build volume và profile thật; thành công có `All checks passed`. Review đã chạy dbt build cho 4 Bronze views trên raw candidate, nhưng chưa có dbt test nodes. dbt debug không thay thế build hoặc quality tests. Bootstrap/Extract đã dùng file lock `.writer.lock`; runner refresh sau này phải giữ lock xuyên các stage; sau extract phải đóng DuckDB trước khi gọi dbt.
+`DbtDebug` dùng DuckDB tạm trong build volume và profile thật; thành công có `All checks passed`. Review 24/10 đã build 4 Bronze views nhưng chưa có dbt test nodes; checkpoint 06/12 đã bổ sung và chạy đạt 35 tests theo mục 9. dbt debug không thay thế build hoặc quality tests. Bootstrap/Extract và DbtBuild/DbtTest dùng `.writer.lock`; runner refresh sau này phải giữ lock xuyên các stage; sau extract phải đóng DuckDB trước khi gọi dbt.
 
 Report cuối lưu trong volume `ecom-dev-artifacts` tại `environment-latest.json`. `dbt debug` có log theo lần chạy; kiểm tra và dọn artifacts đúng project theo nhu cầu, không có retention tự động. Input CSV và file report không được bake vào image.
 
@@ -189,9 +191,57 @@ không thêm service thường trực hoặc tăng pool. DuckDB nằm trong runt
 dbt ở `/app/dbt`; Python nạp physical schema `raw`, dbt sẽ tạo
 `bronze`/`silver`/`gold`. Raw source YAML ở `dbt/models/raw/sources.yml`
 chỉ khai báo nguồn. Macro giữ đúng tên schema thay vì ghép thành `silver_gold`;
-Bốn Bronze views và lineage macro đã được build/đối soát; source/model data tests còn trong plan.
+Bốn Bronze views và lineage macro đã được build/đối soát; 35 source/model data tests đã đạt ngày 06/12 trên cùng snapshot 24/10.
 
-Standalone Compose, business models/tests, Gold publication,
+Standalone Compose, Silver/Gold business models/tests, Gold publication,
 DAG distribution và CI còn là các bước triển khai tiếp theo theo
 [roadmap](roadmap.md). Khi sửa code Python/dbt/Dockerfile, rebuild bằng Action
 Build; không sửa dependencies trong runtime đang chạy hoặc dùng `.venv` TikTok.
+
+
+## 8. Kiểm môi trường ngày 26/10/2026
+
+Đã kiểm trực tiếp trên máy maintainer. Lúc bắt đầu Docker Desktop chạy nhưng tất cả containers đang tắt. Đã dùng `start --wait` bật riêng warehouse container hiện có để kiểm TCP; không recreate hoặc bật Airflow/BrewLite. Cuối kiểm tra giữ warehouse healthy để dùng CLI, runtime probes tự xóa sau khi kết thúc.
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Docker Engine / Compose | 29.9.2 / v5.6.1; Engine báo 7942 MiB RAM, 6 CPU |
+| Ecom + platform Compose | config --quiet đạt, không in resolved env |
+| Image / network / volumes | ecom-runtime:local-v1 có sẵn; laplaptech-lab; đủ ecom-dev-build/releases/artifacts |
+| Secrets / CSV | Hai secret files tồn tại; đủ bốn CSV trong runtime; không in mật khẩu |
+| PostgreSQL reader | TCP vào ecom_source_dev bằng ecom_reader; non-admin; 4 source tables; không CREATE source hoặc USAGE pipeline_meta |
+| PostgreSQL owner | TCP bằng ecom_owner; non-admin; 4 source tables; source CREATE và metadata USAGE đúng contract |
+| DuckDB / volume probes | Round-trip file tạm và thử artifacts/releases volume đạt; file probes được cleanup |
+| dbt debug | All checks passed; profile/project/git và DuckDB connection đạt; không build business models |
+| Dependencies runtime | Python 3.13.17, dbt-core 1.12.6, dbt-duckdb 1.11.0, DuckDB 2.0.0, psycopg 3.3.6 |
+| Runtime cgroup | 1073741824 bytes RAM, cpu.max=100000/100000, pids.max=256; user 10001 |
+| Warehouse limits | 1024 MiB, 1.5 CPU, PID 256, memory swap cap bằng RAM cap |
+| Platform audit | Active-mode success, không unmanaged running hoặc OOM; chỉ warehouse healthy |
+
+Resource policy vẫn ecom/refresh=1024 MiB/1 CPU; manual runtime cộng warehouse và reserves cần **3328/8192 MiB**. Sau khi runtime kết thúc, audit active workload là **2304/8192 MiB** gồm warehouse + reserves; đây là phép tính ngân sách theo caps, không phải RAM thực dùng. Metadata đang OFF nên **chưa kiểm live Airflow pool** và không tuyên bố full Airflow stack đã được test.
+
+Audit snapshot local: `reports/docker-review-2026-10-26/platform-audit.json` (Git ignored). Environment report trong ecom-dev-artifacts tại `environment-latest.json`; DbtDebug có logs/target theo environment run. Các lệnh đã chạy: Versions, reader Check, owner Check, DbtDebug, policy/Compose validation, filtered inspect và platform resource audit.
+
+Không chạy lại Bootstrap/Extract, dbt build/data tests hoặc 12 ingestion fixtures trong đợt kiểm này. Raw/Bronze reconciliation gần nhất vẫn là [evidence 24/10](plans/raw-to-gold.md#evidence), không phải kiểm mới ngày 26/10. Root secrets, source data và registrations của project khác được giữ nguyên.
+
+[Sổ lệnh docker-commands.txt](docker-commands.txt) có đủ các actions hiện hỗ trợ. `Extract` tạo raw candidate mới và chưa tự build Bronze. Guarded raw/Bronze actions DbtBuild/DbtTest đã có theo mục 9; Silver/Gold, Streamlit và DAG ecom vẫn chưa triển khai.
+
+
+## 9. Raw/Bronze build và test · đã kiểm ngày 06/12/2026
+
+```powershell
+$ecomPlatformDir = 'D:/Dev/Project/airflow-platform'
+# Rebuild image sau thay đổi Python/dbt; không phải dbt build:
+.\scripts\Invoke-Dev.ps1 -Action Build -PlatformDir $ecomPlatformDir
+$extractionId = '28f756d06b334dfca12f078774f00db9' # Chọn đúng receipt validated_raw của mình
+.\scripts\Invoke-Dev.ps1 -Action DbtBuild -ExtractionId $extractionId -Role reader -PlatformDir $ecomPlatformDir
+.\scripts\Invoke-Dev.ps1 -Action DbtTest -ExtractionId $extractionId -Role reader -PlatformDir $ecomPlatformDir
+```
+
+DbtBuild kiểm receipt/path/contract/raw schema/hash/count/null/totals/lineage và tạo bản sao `/state/build/dbt/<run_id>/ecom_analytics.duckdb`; chỉ build/test raw/Bronze. Giữ basename, `.writer.lock`, 512 MB/1 thread, artifact riêng; không ghi raw gốc, bản DataGrip hay serving. Chỉ sau models/tests/reconciliation/reopen đạt mới atomically cập nhật `/state/artifacts/dbt-build/<extraction_id>.json` (private last-good build pointer). DbtTest yêu cầu build tốt cùng extraction/code hash và test trên bản sao khác; không sửa pointer. Sửa code phải rebuild image rồi DbtBuild. Silver/Gold đang disabled; runner chưa hỗ trợ các lớp đó.
+
+Manual wrapper vẫn yêu cầu scheduler OFF và kiểm live budget. Không cần kết nối PostgreSQL để chạy models trên file đã extract; Compose vẫn dùng cấu hình/platform/secrets hiện có. Không tự tắt shared services hoặc reset nguồn. Timeout dbt 300 giây; artifacts/candidates còn giữ để chẩn đoán, chưa có retention tự động.
+
+Evidence mới: `DbtBuild` run `97d8532a8cd242798618ecada04fbf59` đạt **4 models + 35 tests**; `DbtTest` run `33ffb06f20344cd09f9c6d0b22251f14` đạt **35 tests**. Raw snapshot là ngày 24/10, 100.889 dòng, orphans 0/2/2; đây không phải source refresh ngày 06/12. Receipts/manifest/run_results/console.log nằm `/state/artifacts/dbt-build/<build_run_id>/` và `/state/artifacts/dbt-test/<test_run_id>/` trong ecom-dev-artifacts. Private test copy nằm `/state/build/dbt/<test_run_id>/`. Hai commands dùng budget **3328/8192 MiB**, không đổi registry/services; các runtime đều tự xóa khi xong.
+
+Lệnh fixture `python tests/integration/test_ingestion.py --platform-dir $ecomPlatformDir` đạt **20 nhóm checks** trên synthetic PostgreSQL/runtime riêng, gồm regression value/lineage/type, raw mutation, zero test execution, code mismatch, lock và failed build giữ bản tốt. Không dùng CSV, secrets hoặc warehouse data thật trong fixtures. Gold publish, CI và full refresh vẫn chưa triển khai. Plan tiếp theo nằm trong [Silver/Gold](plans/raw-to-gold.md#silver).

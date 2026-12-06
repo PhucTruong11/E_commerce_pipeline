@@ -1,6 +1,6 @@
 # Kiến trúc hỗ trợ dbt và commercial analytics
 
-**Trạng thái 24/10/2026:** bootstrap/extractor đã triển khai, image đã build và 12 test fixture đạt sau khi đổi raw. Đã nạp 100.889 dòng vào bốn bảng PostgreSQL, retry skipped và extract sang DuckDB raw đạt đối soát hash/counts/nulls/totals, mở lại read-only thành công. 4 dbt Bronze views đã build/đối soát trên raw; dbt data tests, Silver/Gold, Gold publish và DAG chưa triển khai. [Bronze review](plans/raw-to-gold.md#evidence) ghi evidence và tên models thực tế. [Plan thực hành hôm nay](plans/raw-to-gold.md) hướng dẫn bootstrap tự tạo bảng → extract raw; [Docker runbook](docker.md) là nơi chạy các lệnh môi trường đã có.
+**Trạng thái 06/12/2026:** nền Docker/bootstrap/extract, raw và 4 Bronze views đã có. Guarded DbtBuild/DbtTest chạy trên private copies của snapshot thật 24/10 (100.889 dòng), đạt 4 models + 35 tests; 20 nhóm fixture ingestion/dbt đạt. Không đổi raw gốc hoặc PostgreSQL. Silver/Gold đang disabled/chưa hoàn thiện; Gold publish, DAG và Streamlit vẫn là plan. [Evidence](plans/raw-to-gold.md#evidence), [Docker runbook](docker.md#9-rawbronze-build-và-test--đã-kiểm-ngày-06122026) và [plan Silver/Gold](plans/raw-to-gold.md#silver) ghi cách chạy và điều kiện đi tiếp.
 
 ## Vai trò của kiến trúc trong bài toán business
 

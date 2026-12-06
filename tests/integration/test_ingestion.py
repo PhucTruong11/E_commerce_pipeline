@@ -152,7 +152,103 @@ def child_checks():
         except PipelineError: pass
         else: raise AssertionError('Wrong database accepted')
     checks['identity_guards']='passed'
+    checks.update(dbt_checks(fresh))
     print(json.dumps({'status':'success','checks':checks,'data':'synthetic only'},indent=2))
+
+
+def dbt_checks(snapshot):
+    import hashlib
+    import shutil
+    from unittest.mock import patch
+    import duckdb
+    from ingestion.runtime import PipelineError, build_lock
+    from scripts import dbt_tasks
+
+    checks = {}
+    extraction_id = snapshot['extraction_id']
+    raw = Path(snapshot['candidate'])
+    original_hash = hashlib.sha256(raw.read_bytes()).hexdigest()
+    receipt = Path(snapshot['receipt'])
+    original_receipt = receipt.read_bytes()
+
+    def rejected(command, identity=extraction_id):
+        try:
+            dbt_tasks.run_dbt(command, identity)
+        except PipelineError:
+            return
+        raise AssertionError('Unsafe or invalid dbt run was accepted')
+
+    rejected('build', '../outside')
+    rejected('run')
+    rejected('test')  # No successful private build exists yet.
+    with build_lock():
+        rejected('build')
+    for changes in [dict(status='validated_bronze'), dict(storage_schema='bronze'),
+                    dict(extraction_id='0'*32), dict(contract_version='unknown'),
+                    dict(candidate='/tmp/outside.duckdb')]:
+        receipt.write_text(json.dumps({**json.loads(original_receipt), **changes}))
+        try:
+            rejected('build')
+        finally:
+            receipt.write_bytes(original_receipt)
+    checks['dbt_receipt_path_command_and_lock_guards'] = 'passed'
+
+    built = dbt_tasks.run_dbt('build', extraction_id)
+    assert built['status'] == 'success' and built['models'] == 4 and built['tests'] > 0
+    assert Path(built['candidate']) != raw
+    tested = dbt_tasks.run_dbt('test', extraction_id)
+    assert tested['status'] == 'success' and tested['models'] == 0
+    assert tested['tests'] == built['tests']
+    with duckdb.connect(built['candidate'], read_only=True) as conn:
+        assert conn.execute('SELECT count(*) FROM bronze.bronze_ecom_sales').fetchone() == (2,)
+        assert conn.execute("SELECT count(*) FROM information_schema.schemata WHERE schema_name='gold'").fetchone() == (0,)
+    checks['dbt_build_test_and_orphan_preservation'] = 'passed'
+
+    empty_run = Path('/tmp/empty-dbt-results')
+    (empty_run / 'target').mkdir(parents=True)
+    shutil.copyfile(Path(built['artifacts']) / 'target/manifest.json', empty_run / 'target/manifest.json')
+    (empty_run / 'target/run_results.json').write_text('{"results": []}')
+    try:
+        dbt_tasks.check_results(empty_run, 'test')
+    except PipelineError:
+        pass
+    else:
+        raise AssertionError('An empty test execution was accepted')
+    checks['dbt_rejects_empty_test_execution'] = 'passed'
+
+    rebuilt = dbt_tasks.run_dbt('build', extraction_id)
+    assert rebuilt['run_id'] != built['run_id'] and Path(built['candidate']).is_file()
+    latest = Path('/state/artifacts/dbt-build') / (extraction_id + '.json')
+    last_good = latest.read_bytes()
+    checks['dbt_repeat_build_keeps_previous_candidate'] = 'passed'
+
+    bad_project = Path('/tmp/dbt-negative-fixture')
+    shutil.copytree('/app/dbt', bad_project, ignore=shutil.ignore_patterns('logs','target','dbt_packages'))
+    sales = bad_project / 'models/bronze/bronze_ecom_sales.sql'
+    original_sql = sales.read_text()
+    # Counts/totals alone miss these value, lineage and type regressions.
+    mutations = [
+        original_sql.replace('profit,', "profit + CASE WHEN row_id = 'S1' THEN 1 ELSE -1 END AS profit,"),
+        original_sql.replace('{{ extraction_lineage() }}', "'wrong-snapshot' AS _extraction_id, _extracted_at, _source_table"),
+        original_sql.replace('sales,', 'CAST(sales AS DOUBLE) AS sales,'),
+    ]
+    for text in mutations:
+        sales.write_text(text)
+        with patch.object(dbt_tasks, 'PROJECT_DIR', bad_project):
+            rejected('test')  # Current code must match the last successful build.
+            rejected('build')
+        assert latest.read_bytes() == last_good
+    checks['dbt_value_type_and_lineage_regressions_keep_last_good'] = 'passed'
+    checks['dbt_test_requires_current_build_code'] = 'passed'
+    assert hashlib.sha256(raw.read_bytes()).hexdigest() == original_hash
+    checks['dbt_never_modifies_extraction_candidate'] = 'passed'
+
+    with duckdb.connect(str(raw)) as conn:
+        conn.execute("UPDATE raw.ecom_sales SET profit = profit + 1 WHERE row_id='S1'")
+    rejected('build')
+    assert latest.read_bytes() == last_good
+    checks['dbt_rejects_changed_raw_before_build'] = 'passed'
+    return checks
 
 
 def host_checks():
@@ -208,8 +304,9 @@ def host_checks():
             '--tmpfs','/state/build:size=268435456,uid=10001,gid=10001,mode=0770',
             '--tmpfs','/state/artifacts:size=67108864,uid=10001,gid=10001,mode=0770',
             '--mount',f'type=bind,source={Path(__file__).resolve()},target=/test_ingestion.py,readonly',
+            '--mount',f'type=bind,source={Path(__file__).resolve().parents[2] / "config/profiles.example.yml"},target=/app/config/profiles.yml,readonly',
             '-e','ECOM_FIXTURE_CHILD=1','-e',f'PGHOST={name}-pg','-e','PGDATABASE=ecom_source_dev','-e','PGSSLMODE=disable',
-            '--entrypoint','python','ecom-runtime:local-v1','/test_ingestion.py',timeout=180)
+            '--entrypoint','python','ecom-runtime:local-v1','/test_ingestion.py',timeout=300)
         print(output)
     finally:
         if container_created: docker('rm','-f',name+'-pg')
@@ -217,5 +314,14 @@ def host_checks():
 
 
 if __name__=='__main__':
-    if os.environ.get('ECOM_FIXTURE_CHILD')=='1': child_checks()
-    else: host_checks()
+    if os.environ.get('ECOM_FIXTURE_CHILD')=='1':
+        try:
+            child_checks()
+        except Exception:
+            # Synthetic fixture logs disappear with the disposable container.
+            logs = list(Path('/state/artifacts').glob('dbt-*/*/console.log'))
+            if logs:
+                print(max(logs, key=lambda path: path.stat().st_mtime).read_text()[-6000:], file=sys.stderr)
+            raise
+    else:
+        host_checks()

@@ -15,8 +15,15 @@ models:
       +schema: bronze
       +materialized: view
     silver:
+      # Learner drafts stay outside the raw/Bronze checkpoint until implemented.
+      +enabled: false
       +schema: silver
       +materialized: view
     gold:
+      +enabled: false
       +schema: gold
       +materialized: table
+
+data_tests:
+  ecom:
+    +store_failures: false

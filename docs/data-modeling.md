@@ -1,6 +1,6 @@
 # Data modeling và grain
 
-> Cập nhật 2026-10-24: loader đã implement/fixture-test; schema/types/PK/null/orphans đã kiểm trên CSV. Business SQL models và semantic profiling vẫn chưa hoàn thiện.
+> Cập nhật 06/12/2026: raw/Bronze checkpoint đạt 35 dbt tests trên snapshot thật 24/10 và 20 nhóm fixture ingestion/dbt. Silver có 4 drafts disabled/chưa hoàn thiện; Gold và semantic profiling vẫn là kế hoạch. Grain/metric definitions còn mở không được suy từ test pass. [Plan Silver/Gold](plans/raw-to-gold.md#silver) ghi files và acceptance theo từng bước.
 
 ![Model flow](diagrams/model-flow.svg)
 
@@ -39,12 +39,14 @@ CSV chỉ lưu baseline bootstrap. Source có OLTP changes thì cần PG backup/
 
 ## 3. DuckDB Silver · staging views
 
+Giữ tên working tree silver_*; staging/intermediate là vai trò model, không bắt buộc prefix stg_ hoặc physical schema khác. Các file đang draft, chưa coi là implemented/pass. Bronze/Silver nhẹ giữ views; chỉ materialize table khi cần thực thi toàn cast/reuse nặng và đã test/đo trong resource cap.
+
 | Model | Grain | Trách nhiệm |
 | --- | --- | --- |
-| `stg_ecom_sales` | Một source sales row | Cast, naming, kiểm tra khóa, giữ sales/discount/profit nguồn |
-| `stg_customers` | Một customer sau giải quyết duplicate | Chuẩn hóa thuộc tính; không tự điền suy diễn |
-| `stg_products` | Một product code sau xác nhận grain | Exact dedup nếu hợp lệ; xung đột phải có quy tắc |
-| `stg_regions` | Một region code sau xác nhận grain | Chuẩn hóa địa lý/thị trường |
+| `silver_ecom_sales` | Một source sales row | Cast, naming, kiểm tra khóa, giữ sales/discount/profit nguồn |
+| `silver_customer` | Một customer sau giải quyết duplicate | Chuẩn hóa thuộc tính; không tự điền suy diễn |
+| `silver_products` | Một product code sau xác nhận grain | Exact dedup nếu hợp lệ; xung đột phải có quy tắc |
+| `silver_region` | Một region code sau xác nhận grain | Chuẩn hóa địa lý/thị trường |
 
 Dedup không phải mặc định dùng `ROW_NUMBER()` rồi lấy bất kỳ dòng đầu. Exact duplicate có thể collapse có audit; conflicting duplicate phải quarantine hoặc fail cho tới khi có business rule. Giữ precision decimal và phân biệt null với zero.
 
@@ -73,8 +75,10 @@ Baseline có 0 sales orphan customer, 2 orphan product và 2 orphan region (các
 | `mart_monthly_performance` | Một tháng × market × segment | Sales, profit và YoY theo cùng grain |
 | `mart_category_discount_impact` | Một category × segment trong kỳ | Discount, sales, profit; quan sát tương quan |
 | `mart_customer_rfm` | Một customer × as_of_date | R/F/M, phân nhóm và cờ VIP at-risk theo quy tắc |
-| `mart_product_performance` | Một product code × period_start × period_end | Quantity, sales, profit và ranking |
+| `mart_product_performance` | Một month × product_code cho mẫu MVP | Quantity, sales, profit và ranking |
 | `mart_market_basket` | Một cặp product codes × period_start × period_end | Basket count, support, confidence hai hướng, lift |
+| `mart_data_quality` | Một extraction_id | Sales-line/null/unknown counters và reconciliation; dự kiến |
+| `mart_pipeline_metadata` | Một extraction_id | Source snapshot instant/date coverage/build time; dự kiến |
 
 Ưu tiên triển khai Silver đúng grain, `fct_order_lines`, `fct_orders`; profit/margin/loss/discount analyses trước, monthly/product marts tiếp theo; RFM sau khi chốt as-of/window và rule. Category discount có thể trả bằng analysis SQL; basket chỉ thêm sau khi product identity/population đã xác nhận. Không cần tạo tất cả models ngay để trả lời câu hỏi đơn giản.
 
