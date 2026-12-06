@@ -1,8 +1,8 @@
 # Roadmap ưu tiên dbt và commercial analytics
 
-> Cập nhật 2026-10-24. Checklist tách bằng chứng đã có và việc chưa làm; không phải lệnh triển khai.
+> Cập nhật 2026-12-06. Checklist tách bằng chứng đã có và việc chưa làm; không phải lệnh triển khai.
 
-Trọng tâm hiện tại: [dbt và commercial analytics](plans/business-questions.md). Nền Docker/bootstrap/extract đã có; tiếp theo là [Raw/Bronze tests rồi Silver/Gold](plans/raw-to-gold.md), rồi facts và các câu hỏi profit/margin/loss/discount. [Ingestion record](plans/raw-to-gold.md) giữ evidence 100.889 dòng, retry skipped và reconciliation; chưa phải business insights.
+Trọng tâm hiện tại: [dbt và commercial analytics](plans/business-questions.md). Nền Docker/bootstrap/extract đã có; raw/Bronze tests + runner đã đạt, tiếp theo là [Silver/Gold](plans/raw-to-gold.md), rồi facts và các câu hỏi profit/margin/loss/discount. [Ingestion record](plans/raw-to-gold.md) giữ evidence 100.889 dòng, retry skipped và reconciliation; chưa phải business insights.
 
 ## Đích cần nghiệm thu của chặng hiện tại
 
@@ -33,7 +33,7 @@ Raw → dbt Bronze đúng contract → Silver đúng grain → Gold facts → SQ
 - [x] Cấp database/users/schema riêng và identity guard; [runbook](docker.md).
 - [x] Sinh định nghĩa bốn bảng nguồn từ typed contract trong bootstrap; không duy trì DDL rời.
 - [x] Implement bootstrap COPY/ledger và PG snapshot → DuckDB candidate; kiểm chứng trên fixture.
-- [x] Chạy bootstrap/extract dữ liệu thật; đổi extractor sang raw theo yêu cầu và extract lại đủ 100.889 dòng, hash/nulls/totals và lineage đạt; 12 fixture checks passed. dbt Bronze chưa tạo.
+- [x] Chạy bootstrap/extract dữ liệu thật; đổi extractor sang raw theo yêu cầu và extract lại đủ 100.889 dòng, hash/nulls/totals và lineage đạt; 12 fixture checks passed. Ở mốc extract ban đầu dbt Bronze chưa tạo; hiện đã có Bronze và raw/Bronze tests theo mục 3.
 - [x] Fixture: rollback, retry, source thay đổi đồng thời, writer lock, quyền reader, failed candidate cleanup.
 - [ ] Gold publish và thử publish failure.
 - [x] Smoke kết nối bằng owner/reader riêng, không dùng admin runtime; DuckDB và dbt debug.
@@ -44,7 +44,8 @@ Raw → dbt Bronze đúng contract → Silver đúng grain → Gold facts → SQ
 
 - [ ] Chốt mục tiêu/quyết định và metric contracts: sales/profit/currency, order scope, product identity, period coverage; ghi open questions.
 - [x] Bốn dbt Bronze views + extraction_lineage macro đã build và đối soát raw trên candidate thật; [review](plans/raw-to-gold.md#evidence).
-- [ ] Raw/Bronze dbt data tests, hai Silver staging views trước rồi đủ 4 staging models; giữ lineage/precision và unknown policy.
+- [x] Raw/Bronze: 35 dbt tests trên snapshot thật; guarded DbtBuild/DbtTest private copies, receipts/lock/budget/last-good protection; 20 nhóm fixture ingestion/dbt.
+- [ ] Hoàn thiện bốn Silver staging models đang disabled; tests/lineage/precision/unknown policy rồi enrichment LEFT JOIN; xem plan raw-to-gold.
 - [ ] `fct_order_lines`, `fct_orders`, dimensions chỉ khi cần dùng lại.
 - [ ] Đối soát row count, sales, profit và order roll-up.
 - [ ] P1: B01 hiệu quả/lỗ và B02 discount bằng facts + analyses; monthly/product marts cho B03/B04.
@@ -67,7 +68,8 @@ Raw → dbt Bronze đúng contract → Silver đúng grain → Gold facts → SQ
 
 - [x] Đăng ký ecom/refresh 1024 MiB/1 CPU trong registry sau khi xác nhận platform đã drain; chưa deploy DAG.
 - [ ] DAG `ecom_analytics_refresh`, một task runtime, concurrency 1, dùng BudgetDockerOperator.
-- [ ] Test lock, retry, timeout, dbt fail và resource limits.
+- [x] CLI raw/Bronze: lock, retry, dbt fail, code mismatch, receipt guards, resource caps và last-good protection đã kiểm.
+- [ ] DAG timeout/retry/lock và full refresh sau khi triển khai DAG; CLI dbt có timeout 300 giây, chưa fault-inject timeout.
 - [ ] CLI Compose standalone gồm PostgreSQL + runtime cho người chưa có platform.
 - [ ] README quickstart đã thử với synthetic fixtures; CI chạy checks có giá trị.
 - [ ] Dashboard nếu cần; đăng ký ngân sách idle trước khi bật.

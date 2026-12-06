@@ -1,0 +1,123 @@
+﻿# E-COMMERCE — SỔ LỆNH DOCKER / POWERSHELL 7
+# Cập nhật 26/10/2026. Lưu trong Notepad, copy từng nhóm cần dùng.
+# Không chạy cả file từ đầu đến cuối: Build/Bootstrap/Extract/Stop là việc riêng.
+# Mở Docker Desktop ở Linux containers trước.
+
+# 0. KHAI BÁO PATH — chạy lại khi mở cửa sổ PowerShell mới
+$ecomRoot = 'D:\Dev\Project\e_commerce'
+$ecomPlatformDir = 'D:\Dev\Project\airflow-platform'
+Set-Location $ecomRoot
+
+# 1. XEM DOCKER, CONTAINERS VÀ CONFIG — chỉ đọc
+# Containers exited/không có ecom runtime sau job là bình thường (run --rm).
+docker version --format 'Client={{.Client.Version}} Server={{.Server.Version}}'
+docker compose version
+docker ps --format '{{.Names}} | {{.Status}}'
+docker ps -a --format '{{.Names}} | {{.Status}}'
+docker compose -f compose.shared.yaml config --quiet
+docker compose -f compose.shared.yaml config --services
+docker compose -f compose.shared.yaml ps -a
+
+# 2. BẬT RIÊNG POSTGRESQL ĐÃ CÓ — dùng hằng ngày khi đọc/extract nguồn
+# Kiểm không có tác vụ khác đang thay đổi shared services; start không recreate.
+# Chỉ dùng trong cửa sổ scheduler OFF, đủ budget; không bật stack nặng đồng thời.
+# Không bật toàn Airflow chỉ để chạy CLI ecom. start yêu cầu container đã tồn tại.
+Set-Location $ecomPlatformDir
+docker compose --env-file .env -f compose.yaml -f compose.laplaptech.yaml config --quiet
+docker compose --env-file .env -f compose.yaml -f compose.laplaptech.yaml start --wait --wait-timeout 60 warehouse-laplaptech
+docker compose --env-file .env -f compose.yaml -f compose.laplaptech.yaml ps warehouse-laplaptech
+docker port airflow-platform-warehouse-laplaptech-1 5432
+Set-Location $ecomRoot
+
+# 3. CHECK MÔI TRƯỜNG — scheduler phải OFF, wrapper kiểm live RAM budget
+# Nếu scheduler ON: phối hợp người vận hành pause lịch, drain mọi queued/running
+# runs/tasks và runtime containers; kiểm consumers ngoài Airflow trước khi dừng.
+# Không tự tắt job/service của project khác để làm check xanh.
+# Versions: versions trong image; Check: PG TCP/role + DuckDB/volume probes.
+# DbtDebug: DuckDB/profile tạm; KHÔNG build 4 Bronze models hoặc data tests.
+.\scripts\Invoke-Dev.ps1 -Action Versions -PlatformDir $ecomPlatformDir
+.\scripts\Invoke-Dev.ps1 -Action Check -Role reader -PlatformDir $ecomPlatformDir
+.\scripts\Invoke-Dev.ps1 -Action Check -Role owner -PlatformDir $ecomPlatformDir
+.\scripts\Invoke-Dev.ps1 -Action DbtDebug -PlatformDir $ecomPlatformDir
+
+# 4. BUILD LẠI IMAGE — chỉ cần sau sửa Python/dbt/Dockerfile/dependencies
+# Dùng wrapper để kiểm policy trước build; BuildKit có mức dùng tài nguyên riêng.
+# Rebuild image không tự chạy bootstrap/extract/dbt hoặc thay dữ liệu.
+.\scripts\Invoke-Dev.ps1 -Action Build -PlatformDir $ecomPlatformDir
+
+# 5. BOOTSTRAP — CSV → POSTGRESQL, KHỞI TẠO MỘT LẦN
+# Máy này đã bootstrap. Không cần chạy mỗi buổi; identical retry trả skipped.
+# Cùng baseline không reset OLTP changes; input/schema khác thì fail để review.
+# Không chạy Provision-SharedSource hoặc sinh password mới cho DB đã tồn tại.
+.\scripts\Invoke-Dev.ps1 -Action Bootstrap -Role owner -PlatformDir $ecomPlatformDir
+
+# 6. EXTRACT — POSTGRESQL → DUCKDB raw, KHI CẦN SNAPSHOT MỚI
+# Mỗi lần tạo candidate/extraction_id mới, full snapshot, không ghi đè bản cũ.
+# Output cần status validated_raw, storage_schema raw; lưu candidate/receipt path.
+# Extract CHƯA tự build Bronze: raw candidate mới chưa có 4 Bronze views.
+# Không copy snapshot mới đè bản DataGrip đang mở hoặc Gold serving release.
+.\scripts\Invoke-Dev.ps1 -Action Extract -Role reader -PlatformDir $ecomPlatformDir
+
+# 6A. DBT BUILD/TEST RAW + BRONZE — sau khi có validated_raw receipt
+# Build ở mục 4 là Docker image; DbtBuild ở đây là dbt models + tests.
+# Chọn extraction ID của mình; ví dụ bên dưới là snapshot 24/10 trên máy maintainer.
+$extractionId = '28f756d06b334dfca12f078774f00db9'
+.\scripts\Invoke-Dev.ps1 -Action DbtBuild -ExtractionId $extractionId -Role reader -PlatformDir $ecomPlatformDir
+.\scripts\Invoke-Dev.ps1 -Action DbtTest -ExtractionId $extractionId -Role reader -PlatformDir $ecomPlatformDir
+# DbtBuild giữ raw gốc, tạo private copy và chỉ cập nhật last-good build khi pass.
+# DbtTest test bản sao build tốt cùng snapshot/code. Sửa code: Build image rồi DbtBuild.
+# Receipts/logs/manifest/results: /state/artifacts/dbt-build/<run_id>/ hoặc dbt-test/<run_id>/.
+# Private last-good pointer: /state/artifacts/dbt-build/<extraction_id>.json; không phải Gold serving.
+# Silver/Gold đang disabled; lệnh này chỉ hỗ trợ raw/Bronze, chưa có full refresh/publish.
+
+# 7. TEST INGESTION BẰNG FIXTURE — tùy chọn khi sửa loader/guards
+# Cần Python host 3.10+ (stdlib) + Docker; 20 nhóm ingestion/dbt checks, synthetic data.
+# Không sửa nguồn thật. Scheduler OFF; thêm budget PG 384 MiB + runtime 1024 MiB.
+python .\tests\integration\test_ingestion.py --platform-dir $ecomPlatformDir
+
+# 8. AUDIT POLICY / RAM / CPU / DISK — chỉ đọc, không prune/delete
+# Active-mode audit chấp nhận Airflow đang tắt; pool không check khi metadata OFF.
+# Không dùng --require-platform nếu chủ đích chỉ bật warehouse.
+& "$ecomPlatformDir/Configure-Resources.ps1" -CheckOnly
+python "$ecomPlatformDir/check_resources.py" --platform-dir $ecomPlatformDir
+docker stats --no-stream
+docker system df
+docker image inspect ecom-runtime:local-v1 --format 'ID={{.Id}} Created={{.Created}} Bytes={{.Size}}'
+docker network inspect laplaptech-lab --format 'Name={{.Name}} Driver={{.Driver}}'
+docker volume inspect ecom-dev-build ecom-dev-releases ecom-dev-artifacts --format '{{.Name}}'
+
+# 9. XEM LOG POSTGRESQL — đúng service, không dump toàn env/config
+Set-Location $ecomPlatformDir
+docker compose --env-file .env -f compose.yaml -f compose.laplaptech.yaml logs --tail 80 warehouse-laplaptech
+Set-Location $ecomRoot
+# Runtime ecom tự xóa sau run --rm: xem output terminal và dbt artifacts theo run.
+# docker compose logs không lấy lại log container runtime đã bị xóa.
+
+# 10. TẮT SAU KHI LÀM — runtime ecom kết thúc thì tự xóa, không cần stop riêng
+# Warehouse dùng chung với LapLapTech/SQL clients: chỉ stop khi TẤT CẢ consumers
+# đã ngừng, không còn active Airflow runs/tasks/manual writers hoặc client SQL.
+# Các dòng stop được comment để tránh chạy nhầm khi paste toàn file.
+# Set-Location $ecomPlatformDir
+# docker compose --env-file .env -f compose.yaml -f compose.laplaptech.yaml stop --timeout 60 warehouse-laplaptech
+# Set-Location $ecomRoot
+# Stop giữ dữ liệu. Không down -v/prune volumes hoặc xóa .local/secrets để tắt/dọn.
+
+# 11. PHẠM VI HIỆN TẠI
+# Image: ecom-runtime:local-v1; container runtime chạy theo lệnh, không server ngầm.
+# Runtime: 1024 MiB / 1 CPU / 256 PID; DuckDB 512 MB / 1 thread.
+# PG host: 127.0.0.1:55434; DB ecom_source_dev; roles ecom_owner/ecom_reader.
+# Password: dùng file role tương ứng trong .local/secrets; không paste vào lệnh/log.
+# Build volume: ecom-dev-build; releases: ecom-dev-releases; artifacts: ecom-dev-artifacts.
+# Candidate: /state/build/candidates/<extraction_id>/ecom_analytics.duckdb (Docker).
+# Receipt: /state/artifacts/extract/<extraction_id>/receipt.json (Docker).
+# Đã kiểm 4 Bronze views trên extraction 28f756d06b334dfca12f078774f00db9 ngày 24/10.
+# .local/datagrip/ecom_analytics.duckdb vẫn là inspection copy layout Bronze cũ.
+# Đã có DbtBuild/DbtTest raw/Bronze: snapshot thật đạt 4 models + 35 tests ngày 06/12.
+# Không gọi trực tiếp dbt ngoài lock/budget; entrypoint runtime là Python CLI.
+# Silver/Gold, serving release, Streamlit và DAG ecom chưa triển khai.
+# Không thêm service postgres/DuckDB/MinIO riêng hoặc cài môi trường lên host.
+
+# 12. MỞ TÀI LIỆU / NOTEPAD — đường dẫn không chứa secrets
+notepad "$ecomRoot/docs/docker-commands.txt"
+# Runbook: docs/docker.md
+# Plan: docs/plans/raw-to-gold.md và docs/plans/business-questions.md

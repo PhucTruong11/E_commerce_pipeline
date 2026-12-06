@@ -1,8 +1,8 @@
 # Plan raw → Gold · contracts, clean, macros và tests
 
-> Cập nhật 25/10/2026. Plan kỹ thuật duy nhất, đi cùng [business-questions.md](business-questions.md). File này gộp bootstrap/extraction, thực hành Bronze/Silver và review Bronze cũ. **Bản cập nhật này chỉ thay tài liệu**, không chạy lại ingestion/dbt hoặc triển khai Silver/Gold.
+> Cập nhật 06/12/2026: đã triển khai và kiểm chứng tests raw/Bronze + guarded DbtBuild/DbtTest. Silver/Gold vẫn là kế hoạch thực hành, chưa được triển khai. Đây là plan kỹ thuật duy nhất, đi cùng [business-questions.md](business-questions.md); evidence 24/10 và 06/12 được giữ riêng ở mục 10.
 
-Đọc theo thứ tự: [trạng thái](#status) → [yêu cầu](#requirements) → [raw](#raw) → [Bronze](#bronze) → [macros](#macros) → [Silver](#silver) → [Gold](#gold) → [test matrix](#tests) → [cách chạy/checkpoint](#run). [Evidence](#evidence) giữ các kết quả ngày 24/10/2026.
+Đọc thêm [đối chiếu VN_commerce và quyết định tối ưu](#comparison). Đọc theo thứ tự: [trạng thái](#status) → [yêu cầu](#requirements) → [raw](#raw) → [Bronze](#bronze) → [macros](#macros) → [Silver](#silver) → [Gold](#gold) → [test matrix](#tests) → [cách chạy/checkpoint](#run). [Evidence](#evidence) giữ các kết quả ngày 24/10/2026.
 
 <a id="status"></a>
 ## 1. Hiện trạng và flow
@@ -14,7 +14,7 @@
                                       ↓ source('raw', ...)
                                 bronze.bronze_*       [4 views đã kiểm]
                                       ↓ ref('bronze_*')
-                                silver.stg_*/int_*    [chưa triển khai]
+                                silver.silver_*/int_* [4 staging drafts; chưa build/đối soát]
                                       ↓ ref(...)
                                 gold.fct_*/mart_*     [chưa triển khai]
                                       ↓ tests + reconciliation + publish
@@ -26,9 +26,10 @@
 | Bootstrap CSV → PostgreSQL + ledger; retry | Đã chạy, tổng 100.889 dòng; retry skipped, không reset nguồn |
 | PostgreSQL → DuckDB raw | Đã chạy full snapshot; hash/count/null/totals/lineage và read-only reopen đạt |
 | 4 Bronze views + extraction_lineage macro | Đã build và đối soát raw ↔ Bronze; không mất/thừa/thay dữ liệu |
-| dbt source/model data tests | **Chưa có trong project; 0 dbt test nodes chạy ở review thật** |
-| Macros clean/string/safe arithmetic, Silver/Gold | Chưa triển khai; mẫu bên dưới là hướng dẫn |
-| Guarded model-build action/refresh runner, Gold publish | Chưa triển khai; helper review một lần không thay runner |
+| dbt source/model data tests | **35 tests đã đạt trên snapshot thật ngày 06/12; 20 nhóm fixture ingestion/dbt đạt** |
+| normalize_label / safe_ratio | Đã có SQL trong working tree; chưa được build/fixture-test ở đợt review này |
+| Silver / Gold | Có 4 file Silver draft, chưa hoàn tất; Gold chưa có |
+| Guarded raw/Bronze build/test | Đã có DbtBuild/DbtTest; copy private, lock, receipt/hash/schema/lineage guards; chưa có full refresh hoặc Gold publish |
 | Streamlit, DAG Airflow, CDC | Chưa triển khai; nằm sau các mốc modeling/analytics đầu |
 
 Trong toàn plan dùng đúng tên models thực **bronze_customer, bronze_product, bronze_region, bronze_ecom_sales**. Không còn dùng tên ví dụ brz_* hoặc brronze_ecom_sales. Các đoạn ghi “mẫu” cần bạn tạo và kiểm chứng, không phải file đã tồn tại.
@@ -50,25 +51,27 @@ Trong toàn plan dùng đúng tên models thực **bronze_customer, bronze_produ
 
 ```text
 ingestion/loaders/postgres_to_duckdb.py     # ĐÃ CÓ: raw loader
-scripts/Invoke-Dev.ps1 + environment.py     # ĐÃ CÓ: environment/bootstrap/extract;
-                                          # model-build action chưa có
+scripts/Invoke-Dev.ps1 + environment.py     # ĐÃ CÓ: environment/bootstrap/extract/DbtBuild/DbtTest
+scripts/dbt_tasks.py                       # ĐÃ CÓ: guarded raw/Bronze runner
 dbt/
 ├── models/
-│   ├── raw/sources.yml                    # ĐÃ CÓ; cần bổ sung column tests
+│   ├── raw/sources.yml                    # ĐÃ CÓ: keys/required fields/snapshot tests
 │   ├── bronze/bronze_{customer,product,region,ecom_sales}.sql  # ĐÃ CÓ
-│   ├── bronze/schema.yml                  # CẦN VIẾT
-│   ├── silver/stg_{customers,products,regions,ecom_sales}.sql # CẦN VIẾT
+│   ├── bronze/schema.yml                  # ĐÃ CÓ: keys/exact rows/column types
+│   ├── silver/silver_{customer,products,region,ecom_sales}.sql # DRAFT, cần hoàn thiện/test
 │   ├── silver/int_order_lines_enriched.sql # CẦN VIẾT
 │   ├── silver/int_orders_aggregated.sql    # SAU ORDER CONTRACT
 │   ├── silver/schema.yml                  # CẦN VIẾT
 │   ├── gold/fct_order_lines.sql, fct_orders.sql              # CẦN VIẾT
 │   ├── gold/mart_product_performance.sql, mart_monthly_performance.sql
-│   └── gold/schema.yml                    # CẦN VIẾT
+│   ├── gold/mart_data_quality.sql, mart_pipeline_metadata.sql # ĐỀ XUẤT, chưa tạo
+│   └── gold/schema.yml                    # CẦN VIẾT: contracts + data tests
 ├── macros/generate_schema_name.sql        # ĐÃ CÓ; model schemas bronze/silver/gold
 ├── macros/extraction_lineage.sql          # ĐÃ CÓ
-├── macros/normalize_label.sql, safe_ratio.sql               # MẪU
-├── tests/generic/same_rows_as.sql, unique_combination.sql   # MẪU
-├── tests/bronze_sales_totals.sql, order_header_consistency.sql # MẪU
+├── macros/normalizze_label.sql, safe_ratio.sql              # ĐÃ CÓ SQL; cần tests
+├── tests/generic/{same_rows_as,same_column_types_as,snapshot_matches_receipt}.sql # ĐÃ CÓ
+├── tests/bronze_control_totals.sql         # ĐÃ CÓ
+├── tests/generic/unique_combination.sql, order_header_consistency.sql # MẪU, chưa tạo
 └── analyses/                              # B01–B06/Q01–Q15 khi có contracts
 analysis/reports/                          # Evidence và insight đã rà PII
 ```
@@ -126,7 +129,7 @@ from {{ source('raw', 'ecom_sales') }}
 
 Ba models còn lại giữ explicit source columns và lineage, cùng grain/key ở mục 3. Không JOIN/WHERE/DISTINCT trong pass-through Bronze. Product đã giữ product/category/subcategory gốc; chuẩn hóa nhãn làm tại Silver.
 
-**Việc làm ngay:** raw sources.yml và bronze/schema.yml: descriptions, unique/not_null cho 4 keys, lineage checks, same_rows_as raw ↔ Bronze cho toàn cột; thêm singular totals test. Bốn views build thành công không đồng nghĩa các dbt tests này đã tồn tại/pass.
+**Đã hoàn thiện ngày 06/12:** raw sources.yml, bronze/schema.yml, ba generic tests và bronze_control_totals.sql. Có 35 dbt tests kiểm keys/required fields, snapshot lineage, exact rows, column types/precision và control totals; đã chạy đạt trên bản sao snapshot thật. Orphans được giữ nguyên, không thêm strict relationships test làm fail baseline hợp lệ.
 
 <a id="macros"></a>
 ## 5. Clean, chuẩn hóa và macros
@@ -154,7 +157,7 @@ Ba models còn lại giữ explicit source columns và lineage, cùng grain/key 
 {%- endmacro %}
 ```
 
-**Mẫu cần viết — `dbt/macros/normalize_label.sql`:**
+**Macro đã có trong `dbt/macros/normalizze_label.sql` (tên khai báo normalize_label); cần fixture tests:**
 
 ```sql
 {% macro normalize_label(expression) -%}
@@ -164,7 +167,7 @@ Ba models còn lại giữ explicit source columns và lineage, cùng grain/key 
 
 Dùng cho nhãn với SQL expression do developer viết, ví dụ 'product'; không nhận SQL từ user/API và không dùng mặc định cho IDs. LOWER/UPPER, regex collapse spaces hay mapping country/category chỉ thêm sau profiling vì có thể đổi ý nghĩa.
 
-**Mẫu cần viết — `dbt/macros/safe_ratio.sql`:**
+**Macro đã có — `dbt/macros/safe_ratio.sql`; cần fixture tests:**
 
 ```sql
 {% macro safe_ratio(numerator, denominator) -%}
@@ -193,16 +196,30 @@ TRY_CAST trả null khi không cast được; phải đếm/flag lỗi và test.
 <a id="silver"></a>
 ## 6. Silver · staging và enrichment
 
+### Plan thực hành Silver sau checkpoint raw/Bronze
+
+| Thứ tự | Files / công việc | Nghiệm thu |
+| --- | --- | --- |
+| S1 | silver_products.sql, silver_ecom_sales.sql; sửa catgory → category; fixture normalize_label/safe_ratio | Trim/blank → NULL đúng rule; không đổi IDs, date, tiền, precision, lineage hoặc số dòng |
+| S2 | silver_customer.sql, silver_region.sql; descriptions/tests trong silver/schema.yml | Đủ bốn staging models; giữ null, coordinates và PII private; không tự đoán enums hoặc trim keys |
+| S3 | int_order_lines_enriched.sql; unique dimension tests trước LEFT JOIN | Một row_id; không mất/nhân sales; keys/finance/lineage khớp staging; ba unknown flags dựa trên lookup keys, đối soát với cùng raw snapshot |
+| S4 | Profiling SQL và ghi contract trong business-questions.md | Date coverage, discount/quantity domain, sales/profit/currency, product identity và order scope được xác minh hoặc ghi rõ open/provisional |
+| S5 | order_header_consistency test rồi int_orders_aggregated.sql, chỉ khi order gate đạt | Mỗi order key có headers nhất quán; missing-money eligibility rõ; roll-up đối soát line facts; không dùng MIN/MAX để che conflict |
+
+Trước lần build Silver: hoàn thiện 4 drafts, thêm schema/logic tests và mở rộng scripts/dbt_tasks.py (allowed models, selection, expected results, fixtures) cho stage đó. Runner hiện tại cố ý chỉ hỗ trợ raw/Bronze; bật +enabled không tự biến nó thành full refresh. Dùng bản sao candidate mới và cùng writer lock/budget, giữ Bronze checkpoint trước khi đi tiếp. Không phải chờ order contract để bắt đầu staging/enrichment ở grain line.
+
 ### Bốn staging models
+
+Các drafts Silver hiện có tên silver_*. Giữ tên bạn đã viết, không tạo thêm stg_* trùng chức năng; staging là vai trò trong physical schema silver. Hiện silver_customer.sql rỗng, silver_region.sql mới viết dở (`{{ normalize }}`), silver_products.sql có typo `catgory`; silver_ecom_sales.sql đã có projection nhưng chưa build/đối soát. Đây là code inspection, không phải kết quả test. Các draft được giữ nguyên; folder silver/gold đang +enabled: false trong dbt_project.yml để checkpoint raw/Bronze không parse/build phần chưa hoàn thiện. Chỉ bật từng lớp sau khi hoàn thiện models/tests và mở rộng runner có kiểm soát.
 
 | File cần viết | Grain | Nội dung |
 | --- | --- | --- |
-| dbt/models/silver/stg_ecom_sales.sql | row_id | Giữ keys/date/finance/lineage; chuẩn hóa segment label theo policy |
-| dbt/models/silver/stg_products.sql | product_code | product → product_name; normalize labels; giữ product_code |
-| dbt/models/silver/stg_customers.sql | customer_id | Chuẩn hóa thuộc tính được duyệt, giữ null và unmapped flags; PII private |
-| dbt/models/silver/stg_regions.sql | region_code | Chuẩn hóa city/state/country/region/market labels; giữ coordinates/keys |
+| dbt/models/silver/silver_ecom_sales.sql | row_id | Giữ keys/date/finance/lineage; chuẩn hóa segment label theo policy |
+| dbt/models/silver/silver_products.sql | product_code | product → product_name; normalize labels; giữ product_code |
+| dbt/models/silver/silver_customer.sql | customer_id | Chuẩn hóa thuộc tính được duyệt, giữ null và unmapped flags; PII private |
+| dbt/models/silver/silver_region.sql | region_code | Chuẩn hóa city/state/country/region/market labels; giữ coordinates/keys |
 
-**Mẫu — `dbt/models/silver/stg_products.sql`:**
+**Mẫu — `dbt/models/silver/silver_products.sql`:**
 
 ```sql
 select
@@ -214,7 +231,7 @@ select
 from {{ ref('bronze_product') }}
 ```
 
-**Mẫu — `dbt/models/silver/stg_ecom_sales.sql`:**
+**Mẫu — `dbt/models/silver/silver_ecom_sales.sql`:**
 
 ```sql
 select
@@ -239,10 +256,10 @@ select
     c.customer_id is null as is_unknown_customer,
     p.product_code is null as is_unknown_product,
     r.region_code is null as is_unknown_region
-from {{ ref('stg_ecom_sales') }} s
-left join {{ ref('stg_products') }} p on s.product_code = p.product_code
-left join {{ ref('stg_regions') }} r on s.region_code = r.region_code
-left join {{ ref('stg_customers') }} c on s.customer_id = c.customer_id
+from {{ ref('silver_ecom_sales') }} s
+left join {{ ref('silver_products') }} p on s.product_code = p.product_code
+left join {{ ref('silver_region') }} r on s.region_code = r.region_code
+left join {{ ref('silver_customer') }} c on s.customer_id = c.customer_id
 ```
 
 Flag dựa trên lookup key, không phải nhãn: product_name null của product hợp lệ khác product_code không match. Giữ source product/region/customer codes kể cả khi orphan; unknown flag phải khớp receipt của snapshot, không hardcode 2. Không lấy tên/email customer vào enrichment nếu câu hỏi chưa cần.
@@ -257,6 +274,18 @@ Output dự kiến: order_key, validated headers, line_count, quantity, sales_to
 
 <a id="gold"></a>
 ## 7. Gold · facts/marts gắn business questions
+
+### Plan Gold và phân tích theo từng đầu ra
+
+| Thứ tự | Files dự kiến | Grain / điều kiện nghiệm thu |
+| --- | --- | --- |
+| G1 | gold/fct_order_lines.sql + gold/schema.yml | Một row_id; giữ measures và unknown/missing flags; unique/not_null, types, lineage, row/value/totals reconciliation với enrichment; không đưa customer PII không cần thiết |
+| G2 | mart_monthly_performance.sql, mart_product_performance.sql | Tháng và tháng × product_code; chỉ cộng trong unit/currency/scope hợp lệ; grain/composite tests, missing-money coverage, ratio-of-sums, đối soát facts; thiếu kỳ không tự thành zero |
+| G3 | mart_data_quality.sql, mart_pipeline_metadata.sql | Một extraction_id; counts/unknowns/missing tiền khớp facts/raw receipt, min/max order_date, source snapshot và build time; không gọi metadata là business insight |
+| G4 | fct_orders.sql, sau đó customer/RFM/basket nếu đủ điều kiện | Order scope/header, observation window và product identity phải đạt; chưa đạt thì giữ P2, không chế khóa hoặc ngưỡng để có kết quả |
+| G5 | dbt/analyses/ cho B01–B04, analysis/reports/ | Query facts/marts; ghi metric/grain/đơn vị/kỳ/population, extraction/code/run evidence, findings và hành động có thể kiểm chứng; dbt build không tự chạy analyses |
+
+Mỗi Gold table có enforced column contract sau khi schema ổn định, kèm semantic tests riêng; fixtures gồm null tiền, denominator zero, duplicate dimension, orphan, partial month và order header conflict. Mở rộng guarded runner/fixtures trước khi bật folder gold. Chỉ sau Gold/insight P1 mới triển khai Gold-only publish và Streamlit: allowlist models/columns, privacy review, read-only reopen, atomic activation; lỗi giữ release tốt cũ. Private Bronze build pointer hiện tại không phải Gold serving release.
 
 Gold materialized table ban đầu rebuild toàn bộ trong private candidate; không incremental/merge theo timestamp trong MVP. Dimensions chỉ tạo khi cần dùng lại, không copy mọi cột PII từ Bronze.
 
@@ -322,10 +351,10 @@ Monthly YoY cần date spine và join đúng tháng năm trước; thiếu basel
 | raw.product / bronze_product | product_code unique + not_null | Exact raw ↔ Bronze; nhãn được null theo contract, không unique product name |
 | raw.region / bronze_region | region_code unique + not_null | Exact raw ↔ Bronze; types tọa độ; range chỉ sau rule hợp lệ được duyệt |
 | raw.ecom_sales / bronze_ecom_sales | row_id unique + not_null | Required source columns, lineage, exact rows/nulls/quantity/sales/profit; không unique order_id, không profit>=0 |
-| stg_customers | customer_id unique + not_null | Key set/count/lineage và values giữ nguyên ngoài fields clean; enum/unmapped/null coverage |
-| stg_products | product_code unique + not_null | Key set/count giữ nguyên; product_name/category/subcategory đúng normalize_label; blank/null fixture |
-| stg_regions | region_code unique + not_null | Key set/count, coordinates/lineage giữ nguyên; mapping geography có audit |
-| stg_ecom_sales | row_id unique + not_null | Key/date/finance/lineage projection khớp Bronze; segment clean đúng rule; missing-money/discount profiling |
+| silver_customer | customer_id unique + not_null | Key set/count/lineage và values giữ nguyên ngoài fields clean; enum/unmapped/null coverage |
+| silver_products | product_code unique + not_null | Key set/count giữ nguyên; product_name/category/subcategory đúng normalize_label; blank/null fixture |
+| silver_region | region_code unique + not_null | Key set/count, coordinates/lineage giữ nguyên; mapping geography có audit |
+| silver_ecom_sales | row_id unique + not_null | Key/date/finance/lineage projection khớp Bronze; segment clean đúng rule; missing-money/discount profiling |
 | int_order_lines_enriched | row_id unique + not_null | Sales projection khớp stg; no fan-out/missing rows; unknown flags khớp actual lookup và receipt |
 | int_orders_aggregated | order_key unique + not_null | Header consistency, eligible/excluded populations; line→order count/totals/missing-money coverage |
 | fct_order_lines | row_id unique + not_null | Khớp Silver projection; lookup-or-unknown-flag, financial completeness; không strict FK cho orphan hợp lệ |
@@ -333,128 +362,27 @@ Monthly YoY cần date spine và join đúng tháng năm trước; thiếu basel
 | dim_products/regions/customers/date nếu tạo | dimension key/date unique + not_null | Business mapping/PII/date coverage; current-state không giả làm SCD lịch sử |
 | mart_product_performance | month × product_code unique; month/code required | Qty/sales/profit và counts khớp facts cùng scope; rank/ties/share rules |
 | mart_monthly_performance | month × market × segment unique; month required | Ratio of sums, null/unknown buckets; sums/counted lines khớp facts; full/partial period và YoY baseline |
+| mart_data_quality (đề xuất) | extraction_id unique + not_null | Counters trong [0, sales_line_count]; reconcile unknown/missing với raw receipt và enrichment; không cộng orphan sets chồng nhau |
+| mart_pipeline_metadata (đề xuất) | extraction_id unique + not_null | Source snapshot instant đúng receipt; date min/max và count khớp facts; build time tách event/export time |
 | mart_customer_rfm (P2) | customer_id × as_of_date unique + required | Window/as-of, no future rows, scoring/ties; reconcile distinct orders/sales |
 | order-product bridge / mart_market_basket (P2) | order×product / ordered pair×window unique | Distinct presence, no self-pair, support/confidence in [0,1], correct N and sample thresholds |
 
 Shared tests: _extraction_id/_extracted_at/_source_table not_null và đúng receipt của candidate; keys không đổi ngoài mapping reviewed. Unknown dimension buckets được phép null ở nhãn/market theo policy và vẫn thuộc totals. accepted_values/ranges chỉ sau profiling/contract; không copy enum từ vài sample. Test severity default error cho integrity gates; warning không phải cách bỏ qua vấn đề chưa có policy.
 
-### Source YAML: mở rộng file đã có
+### Raw/Bronze tests đã triển khai, không cần chép mẫu lại
 
-**Mẫu fragment — `dbt/models/raw/sources.yml`**, merge vào product table entry của source raw, không khai báo source thứ hai cùng tên:
+| File | Kiểm gì? |
+| --- | --- |
+| dbt/models/raw/sources.yml | 18 tests: unique/not_null bốn source keys, required sales fields theo typed contract, snapshot_matches_receipt cho bốn bảng |
+| dbt/models/bronze/schema.yml | 16 tests: unique/not_null bốn model keys; same_rows_as và same_column_types_as cho mọi Bronze view |
+| dbt/tests/bronze_control_totals.sql | 1 singular test: annual_income, quantity, sales, profit sums và null counts; IS DISTINCT FROM giữ NULL khác zero |
+| dbt/tests/generic/snapshot_matches_receipt.sql | Snapshot không rỗng; extraction_id/extracted_at/source_table phải đúng receipt, không chỉ not_null |
+| dbt/tests/generic/same_rows_as.sql | EXCEPT ALL hai chiều trên toàn cột, kể cả lineage; bắt mất/trùng/đổi dòng dù tổng tiền vẫn đúng; chỉ trả counts/direction |
+| dbt/tests/generic/same_column_types_as.sql | Column order/name/type, numeric precision/scale và datetime precision khớp raw; không ép nullability của view giống table |
 
-```yaml
-- name: product
-  columns:
-    - name: product_code
-      data_tests: [unique, not_null]
-    - name: _extraction_id
-      data_tests: [not_null]
-    - name: _extracted_at
-      data_tests: [not_null]
-    - name: _source_table
-      data_tests: [not_null]
-```
+Tổng 35 tests. arguments: được khai báo trong YAML theo dbt Core đang ghim; source/ref được dbt render thành relation. store_failures=false: không lưu các dòng customer private thành bảng lỗi. Không áp strict FK/accepted_values/range chưa có business contract; baseline orphan 0/2/2 được giữ và báo theo receipt, không hardcode cho snapshot sau.
 
-Mở rộng cùng pattern cho customer/customer_id, region/region_code và ecom_sales/row_id, thêm required source fields theo typed contract. Source PK đã enforce không có nghĩa downstream view luôn giữ đúng key.
-
-### Generic test exact projection
-
-**Mẫu — `dbt/tests/generic/same_rows_as.sql`:** 0 dòng sai khác là pass; EXCEPT ALL hai chiều bắt cả duplicate, null và changed values. Chỉ dùng cho projection có cùng column names/types:
-
-```sql
-{% test same_rows_as(model, compare_model, column_names) %}
-    {% set fields = [] %}
-    {% for name in column_names %}
-        {% do fields.append(adapter.quote(name)) %}
-    {% endfor %}
-    with missing_or_changed as (
-        select {{ fields | join(', ') }} from {{ compare_model }}
-        except all
-        select {{ fields | join(', ') }} from {{ model }}
-    ), extra_or_changed as (
-        select {{ fields | join(', ') }} from {{ model }}
-        except all
-        select {{ fields | join(', ') }} from {{ compare_model }}
-    )
-    select * from missing_or_changed
-    union all
-    select * from extra_or_changed
-{% endtest %}
-```
-
-**Mẫu — `dbt/models/bronze/schema.yml`:** cả 4 model keys và ví dụ exact test đầy đủ cho sales. Bổ sung not_null cho ba lineage columns trên mọi model; thêm same_rows_as cho customer/product/region với toàn source columns + lineage theo table_contracts/csv_contracts.
-
-```yaml
-version: 2
-models:
-  - name: bronze_customer
-    description: One customer_id; private source projection.
-    columns:
-      - name: customer_id
-        data_tests: [unique, not_null]
-  - name: bronze_product
-    description: One product_code; business SKU identity remains open.
-    columns:
-      - name: product_code
-        data_tests: [unique, not_null]
-  - name: bronze_region
-    description: One region_code.
-    columns:
-      - name: region_code
-        data_tests: [unique, not_null]
-  - name: bronze_ecom_sales
-    description: One source row_id, not one order.
-    columns:
-      - name: row_id
-        data_tests: [unique, not_null]
-      - name: order_id
-        data_tests: [not_null]
-      - name: _extraction_id
-        data_tests: [not_null]
-      - name: _extracted_at
-        data_tests: [not_null]
-      - name: _source_table
-        data_tests: [not_null]
-    data_tests:
-      - same_rows_as:
-          arguments:
-            compare_model: source('raw', 'ecom_sales')
-            column_names: [row_id, order_id, order_date, customer_id, segment,
-                           region_code, product_code, quantity, sales, discount,
-                           profit, _extraction_id, _extracted_at, _source_table]
-          config:
-            store_failures: false
-```
-
-`arguments:` theo dbt Core 1.12.6 đang ghim. ref/source arguments được dbt render thành relations; không dùng user-supplied SQL. Giữ failed rows private, không bật store_failures/public reports tùy ý vì có PII.
-
-### Singular totals test
-
-**Mẫu — `dbt/tests/bronze_sales_totals.sql`:** dễ debug nhưng không thay exact-value test; hai dòng đổi giá trị bù nhau có thể giữ nguyên totals:
-
-```sql
-with raw_totals as (
-    select count(*) as rows_n, sum(quantity) as quantity_sum,
-           sum(sales) as sales_sum, sum(profit) as profit_sum,
-           count(sales) as sales_nonnull, count(profit) as profit_nonnull
-    from {{ source('raw', 'ecom_sales') }}
-), bronze_totals as (
-    select count(*) as rows_n, sum(quantity) as quantity_sum,
-           sum(sales) as sales_sum, sum(profit) as profit_sum,
-           count(sales) as sales_nonnull, count(profit) as profit_nonnull
-    from {{ ref('bronze_ecom_sales') }}
-)
-select 'raw_bronze_totals_mismatch' as issue
-from raw_totals r cross join bronze_totals b
-where r.rows_n is distinct from b.rows_n
-   or r.quantity_sum is distinct from b.quantity_sum
-   or r.sales_sum is distinct from b.sales_sum
-   or r.profit_sum is distinct from b.profit_sum
-   or r.sales_nonnull is distinct from b.sales_nonnull
-   or r.profit_nonnull is distinct from b.profit_nonnull
-```
-
-IS DISTINCT FROM xử lý null an toàn; không COALESCE tổng null thành zero. Enrichment có thể dùng same_rows_as với compare_model `ref('stg_ecom_sales')` và toàn cột stg sales không đổi; không đưa columns mới vào projection so sánh.
+same_rows_as hiện so sánh toàn bộ cột và không có tham số column_names. Với Silver đã đổi tên/chuẩn hóa nhãn, viết tests projection và normalized-value riêng, không dùng equality toàn bảng hoặc copy lại mẫu chữ ký macro cũ. Các mẫu composite/order/Gold dưới đây vẫn CHƯA triển khai.
 
 ### Unique cho composite grain
 
@@ -553,37 +481,33 @@ python .\tests\integration\test_ingestion.py --platform-dir $ecomPlatformDir
 
 Host Python chỉ dùng stdlib để tạo PostgreSQL fixture/network riêng + runtime, synthetic data; không mount CSV/secrets/volumes thật. Cần scheduler OFF và budget fixture PG 384 MiB + runtime 1024 MiB, cleanup scope fixture. Không cần cài DuckDB/psycopg trên host để dùng lệnh này.
 
-### Build/test runner cần triển khai trước khi tự chạy dbt
+### Guarded build/test đã có cho raw/Bronze
 
-`scripts/Invoke-Dev.ps1` hiện **chưa có Action build/test models**, `scripts/environment.py` mới có environment/bootstrap/extract. One-off Bronze review đã giữ lock và admission riêng, chưa phải entrypoint hỗ trợ chung. Yêu cầu action/runner mới:
-
-1. Chọn candidate bằng validated_raw receipt/extraction_id rõ ràng, không tự mở latest tùy ý hoặc `.local/datagrip`. Validate path dưới ecom build/candidates, schema/layout, source contract, raw business hashes/counts/nulls/totals và lineage đúng receipt.
-2. Giữ runtime file lock trên shared project build volume; trong refresh đầy đủ, lock giữ suốt extract → dbt → reconcile → publish. Manual writers dùng cùng protocol; DAG concurrency 1 không thay file lock.
-3. Đóng connection loader trước subprocess dbt. Profile trỏ ECOM_DUCKDB_PATH đúng candidate, DBT_THREADS=1; logs/target/artifacts theo run trong ecom-dev-artifacts. Không ghi /app root read-only hoặc file inspection/serving release.
-4. Test sources → build models/tests → independent reconciliation → close writers/read-only reopen. Ghi run_results/manifest, code hash/revision, extraction_id, parameters và failure state; retry không append double-count full snapshots.
-5. Lỗi quality gate thì dừng, không publish hoặc đổi active release pointer. Build được không đồng nghĩa metric semantics đúng.
-
-**Lệnh mục tiêu bên trong guarded runtime sau khi action có**, không chạy ngoài lock/budget để bypass scaffold:
-
-```text
-dbt test --project-dir /app/dbt --profiles-dir /app/config --select source:raw
-dbt build --project-dir /app/dbt --profiles-dir /app/config --select path:models/bronze
-dbt test --project-dir /app/dbt --profiles-dir /app/config --select bronze_sales_totals
-dbt build --project-dir /app/dbt --profiles-dir /app/config --select +stg_ecom_sales +stg_products
-dbt build --project-dir /app/dbt --profiles-dir /app/config --select path:models/silver path:models/gold
+```powershell
+# Build là Docker image; DbtBuild là models + tests trên private copy.
+$extractionId = '28f756d06b334dfca12f078774f00db9' # Hoặc ID validated_raw của lần Extract bạn chọn
+.\scripts\Invoke-Dev.ps1 -Action DbtBuild -ExtractionId $extractionId -Role reader -PlatformDir $ecomPlatformDir
+.\scripts\Invoke-Dev.ps1 -Action DbtTest -ExtractionId $extractionId -Role reader -PlatformDir $ecomPlatformDir
 ```
 
-Không nhầm `dbt build` với thực thi files trong dbt/analyses: analyses cần bước chạy query riêng và capture evidence. Không dùng dbt debug/parse/compile để tuyên bố data tests hoặc business findings đã đạt.
+1. Wrapper giữ manual scheduler-OFF/live-budget policy hiện có; không tăng limits hoặc đổi project khác. Runtime dùng ecom/refresh 1024 MiB/1 CPU; DuckDB 512 MB/1 thread.
+2. scripts/dbt_tasks.py giữ .writer.lock suốt validation/copy/dbt/reconciliation/ghi kết quả. Chỉ nhận build/test + explicit extraction_id 32 hex; không nhận SQL, path hoặc arbitrary selection từ CLI.
+3. Đọc extract receipt validated_raw/storage_schema raw, đúng contract/id/path; đối soát bốn raw tables/types/business hash/count/null/totals/lineage. File phải tồn tại và không còn WAL. Không cần PostgreSQL đang phục vụ query để build DuckDB đã extract.
+4. DbtBuild copy raw candidate sang /state/build/dbt/<run_id>/ecom_analytics.duckdb, giữ basename cho view references; source nguyên vẹn. Chỉ chọn source:raw + path:models/bronze; Silver/Gold disabled. Logs/manifest/run_results/receipt nằm /state/artifacts/dbt-build/<run_id>/.
+5. Sau dbt exit 0, runner vẫn kiểm exact expected model/test node set, statuses và read-only reopen/raw reconciliation; không chấp nhận zero/thiếu tests. Thành công mới atomically ghi private build pointer /state/artifacts/dbt-build/<extraction_id>.json. Lỗi giữ pointer/build tốt cũ và lưu failed artifacts; không publish Gold.
+6. DbtTest đọc pointer của đúng extraction_id, yêu cầu cùng dbt code hash, copy build tốt sang run mới rồi test/reconcile; không sửa build tốt hoặc pointer. Code dbt thay đổi phải rebuild image rồi DbtBuild trước DbtTest. Timeout dbt 300 giây, artifact riêng theo run; không log credentials hoặc dataset rows.
+
+Lệnh này không nối extract → Silver → Gold → publish thành một refresh. Khi mở rộng, giữ một writer lock xuyên toàn refresh và bổ sung tests/fixtures theo stage; không gọi dbt trực tiếp để bypass runner. Candidates/artifacts thành công và thất bại chưa có retention tự động, cần dọn đúng scope khi không có writer. .local/datagrip vẫn là inspection copy cũ, không tự cập nhật.
 
 ### Checkpoint triển khai
 
 | Mốc | Bài thực hành / đầu ra | Điều kiện đi tiếp |
 | --- | --- | --- |
 | C0 · Đã có | Source/raw + 4 Bronze views | Evidence mục 10; giữ đúng names/snapshot, không ghi đè lịch sử |
-| C1 · Việc ngay | Raw source tests, Bronze schema.yml, generic/singular tests + guarded build/test action | Bốn keys/lineage/projections/totals đạt, fixture lỗi fail đúng; lưu artifacts |
-| C2 | normalize_label + stg_products/stg_ecom_sales, rồi customers/regions | Keys/types/finance/lineage giữ nguyên; clean labels đúng rule; null/unmapped coverage rõ |
+| C1 · Đã đạt 06/12 | 35 raw/Bronze dbt tests, guarded DbtBuild/DbtTest, 20 nhóm fixture; CI còn backlog | Snapshot thật 100.889 dòng đạt; raw và last-good build được bảo toàn; artifacts theo mục 10 |
+| C2 | normalize_label + silver_products/silver_ecom_sales, rồi customers/regions | Keys/types/finance/lineage giữ nguyên; clean labels đúng rule; null/unmapped coverage rõ |
 | C3 | int_order_lines_enriched, unknowns và order contract | No fan-out/drop; reconcile counts/totals; order scope/header/missing-money policy được chốt |
-| C4 | fct_order_lines/fct_orders, marts monthly/product vừa đủ | Grain/roll-up/period/currency gates đạt; facts hỗ trợ B01–B04 |
+| C4 | fct_order_lines, marts monthly/product + quality/metadata; fct_orders chỉ khi order gate đạt | Grain/roll-up/period/currency gates đạt; facts hỗ trợ B01–B04 |
 | C5 | SQL analyses và báo cáo evidence | Metric definitions + units/window/population; 3–5 findings nếu đủ evidence, actions/caveats/validation |
 | C6 | Gold-only publish → Streamlit | Chỉ chọn approved Gold models/columns, PII review, immutable release/read-only reopen, atomically switch active pointer; publish failure giữ release tốt cũ |
 | C7 · Sau P1 | RFM/basket, Airflow DAG, CDC hoặc standalone portability | Review nhu cầu, contracts và resources riêng; không dựng thêm infra chỉ để tăng số tools |
@@ -592,6 +516,17 @@ Gold serving chạy tách writer; request dùng một immutable release. Bản i
 
 <a id="evidence"></a>
 ## 10. Evidence đã có · giữ từ 4 plan cũ
+
+### Raw/Bronze quality checkpoint · 06/12/2026
+
+- Rebuild runtime từ lock hiện có; chỉ warehouse đã chạy sẵn, scheduler OFF. Manual budget 3328/8192 MiB; không thay shared service, registry, PostgreSQL data/roles hoặc secrets.
+- Target là **toàn bộ snapshot 28f756d06b334dfca12f078774f00db9 ngày 24/10**, 100.889 dòng; không gọi bootstrap/extract hoặc tuyên bố source mới hơn.
+- DbtBuild: **4 models success + 35 tests pass**; run_id `97d8532a8cd242798618ecada04fbf59`. Candidate riêng `/state/build/dbt/97d8532a8cd242798618ecada04fbf59/ecom_analytics.duckdb`; receipt/logs/manifest/run_results ở `/state/artifacts/dbt-build/97d8532a8cd242798618ecada04fbf59/`.
+- DbtTest: **35 tests pass**, run_id `33ffb06f20344cd09f9c6d0b22251f14`; private copy `/state/build/dbt/33ffb06f20344cd09f9c6d0b22251f14/ecom_analytics.duckdb`; artifacts `/state/artifacts/dbt-test/33ffb06f20344cd09f9c6d0b22251f14/`.
+- Read-only checks trước/sau xác nhận raw schema/hash/count/null/totals/lineage đúng extract receipt; orphans vẫn customer=0/product=2/region=2. Không đổi candidate gốc hoặc bản DataGrip.
+- 20 nhóm fixture ingestion/dbt đạt; thêm receipt/path/command/lock guards, thiếu build/code mismatch, không có test execution, build/test/retry, giữ orphan, value changes bù tổng, lineage sai, DECIMAL→DOUBLE, raw bị sửa và failed build giữ last-good pointer. Fixtures chỉ dùng dữ liệu giả lập, PostgreSQL/network/tmpfs riêng và cleanup sau test.
+- Silver/Gold disabled, chưa triển khai; safe_ratio/normalize_label chưa có behavioral fixture riêng. Chưa chạy CI trên GitHub, chưa có Gold publication hoặc business findings.
+
 
 ### Bootstrap và raw extraction · 24/10/2026
 
@@ -635,6 +570,114 @@ Các mẫu plan cũ được tách vào **project tạm/synthetic data**: lineag
 
 [Business questions](business-questions.md) giữ metric/decision contracts; [data modeling](../data-modeling.md) là reference grain; [Docker](../docker.md) là runbook, [architecture](../architecture.md) là topology; [CDC](../cdc-plan.md) là chặng tùy chọn. Hai file trong docs/plans là đầu mối plan, không giữ bản plan rời theo ngày.
 
-Tham khảo chính thức: [dbt sources](https://docs.getdbt.com/docs/build/sources), [data tests](https://docs.getdbt.com/docs/build/data-tests), [custom generic tests](https://docs.getdbt.com/best-practices/writing-custom-generic-tests), [incremental models](https://docs.getdbt.com/docs/build/incremental-models), [DuckDB casting](https://duckdb.org/docs/current/sql/expressions/cast).
+Tham khảo chính thức: [dbt sources](https://docs.getdbt.com/docs/build/sources), [data tests](https://docs.getdbt.com/docs/build/data-tests), [custom generic tests](https://docs.getdbt.com/best-practices/writing-custom-generic-tests), [incremental models](https://docs.getdbt.com/docs/build/incremental-models), [DuckDB casting](https://duckdb.org/docs/current/sql/expressions/cast), [model contracts](https://docs.getdbt.com/docs/mesh/govern/model-contracts), [materializations](https://docs.getdbt.com/docs/build/materializations).
 
 Ngày 25/10 chỉ hợp nhất và làm rõ tài liệu từ code/records đã có; không đọc lại warehouse để tuyên bố freshness, không chạy thêm models/tests, không deploy Docker/DAG/Gold hoặc sinh business insights trong lần cập nhật này.
+
+
+<a id="comparison"></a>
+## 12. Đối chiếu VN_commerce và quyết định tối ưu · 29/10/2026
+
+### Phạm vi đọc và mức độ tin cậy
+
+Bảng so sánh dưới đây giữ hiện trạng của đợt 29/10; phần tests/runner đã tiến thêm ngày 06/12 theo mục evidence phía trên.
+
+Đã đọc code/docs public VN_commerce tại **main / 00f8193644657d3b1a9043f5dff8f6afcdf1e489**, đối chiếu code working tree e_commerce trên HEAD **9ad87083e13399728735ea67dbff90d6d495cf11** cùng các file chưa commit. Không clone/chạy pipeline VN, không đọc raw CSV riêng tư, không chạy Docker/dbt hoặc đo benchmark ở đợt này. CI của commit VN trên đã completed/success: [run 39229927417](https://github.com/PhucTruong11/VN_commerce_pipeline/actions/runs/39229927417), cập nhật 19/10/2026; đó là bằng chứng fixture CI của VN, không phải audit dữ liệu thật ngày 29/10.
+
+| Khía cạnh | VN_commerce theo code đã đọc | Project e_commerce hiện tại | Quyết định |
+| --- | --- | --- | --- |
+| Nguồn | 2 snapshots TikTok/Shopee khác schema; ID bị mask, grain business chưa đủ tin cậy | 1 bảng sales + 3 dimensions; source row_id và dimension PK đã kiểm kỹ thuật; order/SKU semantics còn mở | Thiết kế theo source contract, không theo nhãn “ecommerce” |
+| Identity | observation_id = hash(channel + file hash + record ordinal), không là business key | Giữ row_id; extraction_id nhận diện snapshot, không thay row_id | Không copy synthetic observation_id hoặc dedup theo masked ID vào dataset này |
+| Bronze | dbt đọc CSV external, materialize toàn source columns VARCHAR + metadata | Python nạp typed raw từ consistent PG snapshot; dbt Bronze pass-through views | Giữ raw typed và Bronze views cho mục tiêu học hiện tại; không cast tiền về string rồi cast lại |
+| Silver | Cast/source mapping native, normalize status, UNION ALL compatible observations | Staging 4 entities rồi LEFT JOIN dimensions và kiểm order grain; drafts chưa xong | JOIN khác UNION: ba dimension không phải ba channel/order streams |
+| Gold | Daily observations/status/quality/metadata; không gọi observed value là revenue theo đơn | Profit/discount/product/monthly từ facts; order metrics chỉ sau order gate | Học quality/metadata marts; không nhập status/SLA/fees không có nguồn |
+| Materialization | Bronze/Silver/Gold table; Silver buộc mọi cast thực thi | Raw table, Bronze/Silver view, Gold table theo config | Giữ views nhẹ; tests phải chủ động đọc toàn cột cần kiểm, không suy create view thành công là đã clean hết |
+| Quality | Source/model YAML tests, preservation/reconciliation SQL, enforced Gold column contracts, negative fixtures | Loader guards + 12 integration checks và Bronze review; dbt tests chưa có | Ưu tiên hiện thực dbt tests/regression thay vì thêm layer/services |
+| Build/publish | CLI và Dagster dùng writer lock, candidate, validate, atomic replace, backup, reopen; dashboard cache dataframes | Manual bootstrap/extract có lock; guarded model runner/full refresh/publish còn thiếu | Dùng lại pattern, triển khai trong runtime/budget ecom thay vì copy wrapper host/Dagster |
+| Serving/privacy | App query Gold nhưng publisher thay nguyên database chứa cả Bronze/Silver/Gold | Có PII customer thật trong private build; design Gold-only releases | Giữ private candidate riêng và publish file chỉ chứa approved Gold; không copy nguyên candidate sang serving |
+| Reproducibility | Local venv + requirements lower bounds; tree không có dependency lockfile | Docker base digest + requirements.lock.txt pins + project volumes/resource policy | Giữ ưu điểm hiện tại; pin không tự chứng minh an toàn/đúng semantics |
+
+### Điểm mạnh và trade-offs cần hiểu
+
+VN có end-to-end code hoàn thiện hơn ở dbt/serving; source-native Silver giữ khác biệt fees/escrow/timestamps, shared union chỉ chứa cột tương thích và currency không bị gộp. Masked ID không thể được “sửa” bằng hashing/dedup; observation marts là scope có thể bảo vệ bằng evidence. Nhược điểm: không trả được AOV, số đơn thật, RFM hoặc matched-SKU chỉ từ technical observation identity; file đổi làm thay identity cả snapshot của source đó. Table hóa mọi tầng tốn thêm storage/rebuild, lower-bound deps có thể drift, schedule trên file không đổi chỉ rebuild. Build/candidate/backup artifacts của VN không thấy retention tự động trong runner; cần quản lý dung lượng riêng.
+
+Ecom có grain sales line/lookup keys đã được kiểm và các trường sales/profit/discount để đặt bài toán thương mại sâu hơn; source transaction/Decimal/hash/reader isolation đã có. Nhược điểm: thêm PG→DuckDB là thêm bản sao/engine/ops cho dataset nhỏ; raw→Bronze views hiện lặp nhiều về giá trị; plan/ingestion tests đang đi trước actual dbt quality gates và serving. Row_id unique không chứng minh order_id global hoặc product_code là SKU nghiệp vụ; chưa chốt currency thì chưa được kết luận tài chính xuyên market.
+
+PG không bắt buộc cho 4 CSV tĩnh: nếu chỉ muốn dashboard đơn giản, CSV→DuckDB→dbt ít vận hành hơn. Hiện **giữ PG** vì đã có shared service, mục tiêu học source/extraction và khả năng OLTP/CDC về sau. Không thêm PostgreSQL service, migration/drop schema hoặc đổi adapter trong đợt so sánh. Bronze pass-through giữ làm lớp contract/lineage để bạn thực hành; nếu sau này không còn giá trị riêng thì review gộp Bronze/staging, không tự xóa layer đang học.
+
+### Phần nên áp dụng, theo thứ tự
+
+1. **Hoàn thiện một lát cắt có tests:** raw/Bronze tests → staging sales/product → enrichment → fct_order_lines → product/monthly analyses. Customer/region hoàn thiện trước enrichment đủ 3 lookup flags. Giữ các tên silver_* hiện có, không thêm stg_* copies. Silver draft hiện chưa build được, cần sửa/hoàn thiện theo mục 6 trước khi gọi pipeline đã chạy.
+2. **Khóa contracts trước KPI:** source/line grain, null/precision, dimension uniqueness/no-fan-out; sau đó order scope/header, product identity, currency và semantics. Không nhân sales với quantity hoặc 1-discount khi chưa biết sales là line value hay unit/gross/net. Loss-line count khác loss-order count.
+3. **Thêm quality và metadata thành đầu ra chính thức:** cùng snapshot và filters với facts/analyses; không để quality chỉ nằm trong console/loader receipt. Cần biết phần sales không có product/region, money completeness, period coverage, snapshot/build instants.
+4. **Gold contracts + tests + regression CI:** enforced column names/types cho Gold table sau khi schema ổn định; unique/composite/semantic/reconciliation tests vẫn độc lập. Fixtures gồm orphan, duplicate dimension fan-out, blank label, null tiền, denominator zero, đổi values bù tổng, order header conflict và failed publish. CI dùng raw synthetic DuckDB/PG fixture cô lập, không credentials hoặc warehouse shared thật; reuse logic runner thay vì chỉ py_compile.
+5. **Một refresh entrypoint:** resolve validated snapshot, lock xuyên các stage, close loader→dbt, build/tests/reconcile, export approved Gold, read-only reopen và activate release; CLI/Airflow gọi cùng logic. Full snapshot/full rebuild trước, không watermark/lookback hoặc CDC chỉ để giống project khác.
+6. **Streamlit sau evidence P1:** dataframes cache theo release_id/signature, connection đóng sau query, không cache writer/build connection; hiển thị snapshot coverage/build time, filters và cảnh báo metric provisional. Chỉ refresh UI không tạo source freshness.
+
+Ưu tiên **một đường chạy hoàn chỉnh có bằng chứng** trước số lượng models. Giữ role `staging`/`intermediate` để giải thích trách nhiệm; Medallion là mức độ xử lý, dimensional modeling là grain/facts/dimensions. Hai cách tổ chức này có thể cùng tồn tại, không phải hai framework loại trừ nhau.
+
+### Mẫu quality mart để triển khai sau
+
+**Mẫu mới, chưa tạo/chạy — `dbt/models/gold/mart_data_quality.sql`:** grain một extraction_id, dùng enrichment đã qua tests giữ đủ dòng. Không có source_channel/currency giả khi nguồn không cung cấp.
+
+```sql
+select
+    _extraction_id as extraction_id,
+    count(*) as sales_line_count,
+    count(*) filter (where is_unknown_customer) as unknown_customer_line_count,
+    count(*) filter (where is_unknown_product) as unknown_product_line_count,
+    count(*) filter (where is_unknown_region) as unknown_region_line_count,
+    count(*) filter (where sales is null) as missing_sales_line_count,
+    count(*) filter (where profit is null) as missing_profit_line_count
+from {{ ref('int_order_lines_enriched') }}
+group by 1
+```
+
+Tests mới cần thêm: extraction_id unique/not_null; mỗi counter trong [0, sales_line_count]; unknown flags/counts reconcile với lookup và raw receipt cùng snapshot; missing-money counts khớp facts; không cộng ba unknown counts để suy số dòng bị ảnh hưởng vì chúng có thể chồng nhau. Chưa hardcode baseline 0/2/2 cho tương lai. Rate phải tính từ tổng numerator/denominator theo cùng scope, không AVG daily rates.
+
+**Mẫu contract — fragment cho `dbt/models/gold/schema.yml`:**
+
+```yaml
+- name: mart_data_quality
+  config:
+    contract:
+      enforced: true
+  columns:
+    - name: extraction_id
+      data_type: varchar
+      data_tests: [unique, not_null]
+    - name: sales_line_count
+      data_type: bigint
+    - name: unknown_customer_line_count
+      data_type: bigint
+    - name: unknown_product_line_count
+      data_type: bigint
+    - name: unknown_region_line_count
+      data_type: bigint
+    - name: missing_sales_line_count
+      data_type: bigint
+    - name: missing_profit_line_count
+      data_type: bigint
+```
+
+Contract kiểm output shape/types, không tự kiểm đúng grain, đủ dữ liệu hoặc đúng business semantics. Cần test SQL phía trên; đối chiếu types của adapter hiện tại trước enforce trên models khác (SUM có thể widening sang DECIMAL(38,2)/HUGEINT, không đoán tất cả aggregate là BIGINT).
+
+`mart_pipeline_metadata` đề xuất grain extraction_id: source_snapshot_at từ _extracted_at, min/max order_date, sales_line_count, last_build_at; runner receipt gắn analysis_run_id/code revision. Metadata một snapshot không chứng minh order_date range là full period hoặc nguồn complete. Gold-only release cần cả hai marts kỹ thuật này nhưng chỉ business fields/models đã review, không raw/Bronze hoặc customer PII.
+
+### Những thứ không copy và điều kiện để đổi quyết định
+
+- Không đổi sales line thành observation-only chỉ vì VN chọn vậy; chỉ làm khi profiling chứng minh keys/grain hiện không đáng tin.
+- Không tự tạo channel/status mapping, SLA, return, payout hoặc currency từ country: dataset này không có các field/nguồn tương ứng. Có enum mapping thực tế thì mới thêm reference seed + uniqueness/no-unmapped tests.
+- Không dùng hash(file,row) thay business key, hash không khôi phục danh tính đã mask; không dedup/source collapse để làm unique pass.
+- Không mặc định table hóa mọi Silver hoặc thêm incremental: đổi khi heavy joins/casts reused nhiều, profiling/query plan và benchmark trong cap cho thấy lợi ích; dùng full-column validation nếu giữ views.
+- Không copy publish nguyên file database nhiều tầng. Chỉ build/release trong đúng ecom volumes và resource budget; CDC/shared config changes vẫn cần review riêng.
+
+### Nguồn code đã đối chiếu (pin commit)
+
+- [Source contracts](https://github.com/PhucTruong11/VN_commerce_pipeline/blob/00f8193644657d3b1a9043f5dff8f6afcdf1e489/docs/upgrade/SOURCE_CONTRACTS.md), [model/metric contracts](https://github.com/PhucTruong11/VN_commerce_pipeline/blob/00f8193644657d3b1a9043f5dff8f6afcdf1e489/dbt_transforms/models/README.md).
+- [Bronze TikTok](https://github.com/PhucTruong11/VN_commerce_pipeline/blob/00f8193644657d3b1a9043f5dff8f6afcdf1e489/dbt_transforms/models/bronze/bronze_tiktok_orders.sql), [Silver Shopee](https://github.com/PhucTruong11/VN_commerce_pipeline/blob/00f8193644657d3b1a9043f5dff8f6afcdf1e489/dbt_transforms/models/silver/silver_shopee_observations.sql), [Silver union](https://github.com/PhucTruong11/VN_commerce_pipeline/blob/00f8193644657d3b1a9043f5dff8f6afcdf1e489/dbt_transforms/models/silver/silver_ecommerce_observations.sql).
+- [Gold daily](https://github.com/PhucTruong11/VN_commerce_pipeline/blob/00f8193644657d3b1a9043f5dff8f6afcdf1e489/dbt_transforms/models/gold/gold_channel_daily.sql), [Gold quality](https://github.com/PhucTruong11/VN_commerce_pipeline/blob/00f8193644657d3b1a9043f5dff8f6afcdf1e489/dbt_transforms/models/gold/gold_observation_quality.sql), [Gold schema contracts](https://github.com/PhucTruong11/VN_commerce_pipeline/blob/00f8193644657d3b1a9043f5dff8f6afcdf1e489/dbt_transforms/models/gold/_gold.yml).
+- [Build/publish runner](https://github.com/PhucTruong11/VN_commerce_pipeline/blob/00f8193644657d3b1a9043f5dff8f6afcdf1e489/pipeline_orchestration/warehouse.py), [regression validator](https://github.com/PhucTruong11/VN_commerce_pipeline/blob/00f8193644657d3b1a9043f5dff8f6afcdf1e489/scripts/validate_ecommerce_dbt.py), [CI](https://github.com/PhucTruong11/VN_commerce_pipeline/blob/00f8193644657d3b1a9043f5dff8f6afcdf1e489/.github/workflows/ci_pipeline.yml).
+- [Streamlit](https://github.com/PhucTruong11/VN_commerce_pipeline/blob/00f8193644657d3b1a9043f5dff8f6afcdf1e489/dashboards/streamlit_app/app.py), [dependency bounds](https://github.com/PhucTruong11/VN_commerce_pipeline/blob/00f8193644657d3b1a9043f5dff8f6afcdf1e489/requirements.txt), [dbt materialization config](https://github.com/PhucTruong11/VN_commerce_pipeline/blob/00f8193644657d3b1a9043f5dff8f6afcdf1e489/dbt_transforms/dbt_project.yml).
+
+Các đề xuất ở mục 12 chưa được triển khai; review này không sửa Silver drafts hoặc runtime. Kết quả validation trên raw thật vẫn theo mục evidence ngày 24/10, môi trường Docker theo runbook ngày 26/10; không có benchmark hoặc business findings mới.

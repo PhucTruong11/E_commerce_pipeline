@@ -1,8 +1,8 @@
 # Business questions · trọng tâm commercial analytics
 
-> Cập nhật 25/10/2026. Đây là một trong **hai plan chính thức**: file này trả lời “phân tích để hỗ trợ quyết định gì?”, [raw-to-gold.md](raw-to-gold.md) trả lời “xây, clean và kiểm chứng dữ liệu thế nào?”. Các kết quả kiểm kỹ thuật là evidence ngày 24/10, không phải insight kinh doanh.
+> Cập nhật 06/12/2026 sau checkpoint raw/Bronze tests. Đây là một trong **hai plan chính thức**: file này trả lời “phân tích để hỗ trợ quyết định gì?”, [raw-to-gold.md](raw-to-gold.md) trả lời “xây, clean và kiểm chứng dữ liệu thế nào?”. Tests kỹ thuật không thay cho insight kinh doanh.
 
-**Hiện trạng:** 4 CSV đã bootstrap vào PostgreSQL, extract vào DuckDB raw và 4 Bronze views đã build/đối soát. dbt data tests, Silver/Gold, analyses, Gold publication và Streamlit chưa triển khai. Không lấy row counts/loader receipts làm phát hiện thương mại.
+**Hiện trạng:** 4 CSV đã bootstrap vào PostgreSQL, extract vào DuckDB raw và 4 Bronze views đã build/đối soát. 35 dbt data tests và guarded build/test đã đạt trên snapshot cũ 24/10; có 4 file Silver draft đang disabled, chưa hoàn thiện/kiểm chứng; Gold, analyses, Gold publication và Streamlit chưa triển khai. Không lấy row counts/loader receipts làm phát hiện thương mại.
 
 **Cách dùng khi làm:** chọn một B-ID → ghi metric/grain/population/kỳ và điều kiện còn mở → chọn model/tests cần thiết trong raw-to-gold → viết SQL → review evidence và kết luận. P1 làm B01–B04; P2 B05–B06 sau khi đủ điều kiện.
 
@@ -127,8 +127,8 @@ Ví dụ **câu hỏi**, không phải kết quả: “Trong cùng category/segm
 
 ## 9. Phạm vi và thứ tự ưu tiên
 
-1. Chốt open definitions ở mục 2; hoàn thiện raw/Bronze tests và Silver contracts theo plan kỹ thuật.
-2. Xây facts line/order vừa đủ, trả B01/B02 bằng analyses; monthly/product marts cho B03/B04 khi dùng lại.
+1. Raw/Bronze checkpoint đã đạt; tiếp theo hoàn thiện bốn Silver staging models/tests và enrichment grain line. Xác minh các open definitions ở mục 2 trong lúc profiling; chỉ block metric phụ thuộc định nghĩa còn mở.
+2. Xây fct_order_lines rồi monthly/product + quality/metadata marts theo [plan Silver/Gold](raw-to-gold.md#silver). B01/B02 bắt đầu bằng dòng lỗ/discount ở grain line; order_count/AOV/đơn lỗ chỉ sau order contract. Các bước này vẫn là plan, chưa có insight đã chạy.
 3. Viết báo cáo evidence; sau đó Streamlit đọc Gold release đã kiểm. Airflow/CDC mở rộng theo nhu cầu học sau P1.
 4. B05/B06 khi đủ observation window, product/order identity, scoring và support rules.
 
@@ -142,3 +142,26 @@ Dataset hiện không có ad spend, clickstream/funnel, inventory, returns hoặ
 - Stakeholders, operating cadence và mục tiêu kinh doanh là giả định học tập; chưa phỏng vấn stakeholder, chưa xác nhận currency/sales/profit semantics ngoài nguồn, chưa đặt targets hoặc chứng minh tác động.
 
 Hai plan này thay thế các plan rời theo ngày; evidence kỹ thuật cũ đã gộp vào raw-to-gold để không mất dấu các lần chạy.
+
+
+## 11. Điều chỉnh sau đối chiếu VN_commerce · 29/10/2026
+
+**Quyết định:** học độ chặt của source/metric contracts, quality marts, tests/fixtures và luồng publish của VN; giữ hướng commercial analytics trên sales-line/dimensions của project này. So sánh theo [code review và nguồn commit cụ thể](raw-to-gold.md#comparison), không chỉ README hoặc cùng nhãn ecommerce.
+
+| Câu hỏi | VN_commerce có thể bảo vệ từ nguồn hiện tại | Ecom nên làm |
+| --- | --- | --- |
+| “Có bao nhiêu đơn?” | Masked order IDs chưa đủ; dùng observation_count, không COUNT DISTINCT mask để suy số đơn | Báo sales_line_count trước; order_count/AOV chỉ sau xác minh order scope/header |
+| “Bao nhiêu doanh thu/lợi nhuận?” | Observed item price × quantity theo currency; header amounts/fees không được cộng như line values; chưa gọi verified GMV/profit | Dùng sales/profit nguồn trong unit/scope đã xác định; không sales×quantity hoặc trừ discount thêm khi chưa xác nhận semantics |
+| “Kênh/trạng thái/vận hành?” | Có source channels, status mapping và một phần delivery timestamps; phải tách return request/returned và SLA coverage | Không import KPI status/SLA/returns vào B01–B06 vì 4 nguồn không có các trường tương ứng |
+| “Khách hàng/sản phẩm mua lại?” | Observation ID dựa trên file không phục hồi business identity đã mask hoặc matched SKU | Customer/product dimensions mở cơ hội B03/B05/B06, nhưng product_code là SKU và order/customer continuity vẫn cần chứng minh |
+
+### Ưu tiên phân tích sau điều chỉnh
+
+1. **B01/B02 bắt đầu tại grain line:** profit/sales/margin và discount distribution theo các nhóm có semantic tương thích, kèm unknown/missing coverage. Có thể điều tra dòng lỗ, nhưng không đổi nhãn thành “đơn lỗ”. Q7 và loss-order rate chờ order gate.
+2. **B03/B04 sau line facts:** product/monthly contribution từ cùng snapshot và population, period/currency caveats rõ. Giữ marts hẹp, chỉ thêm dimensions hoặc intermediate models khi phục vụ query/reuse/test cụ thể.
+3. **B05/B06 giữ P2:** không rút ra churn, repeat-order hoặc cross-sell từ identity chưa được xác minh. Nếu key audit không đạt thì báo giới hạn/các quan sát còn đáng tin, không tự chế khóa để chạy cho đủ câu hỏi.
+4. **Quality + metadata là điều kiện trình bày:** thêm mart_data_quality/mart_pipeline_metadata theo plan kỹ thuật; dashboard biết số sales lines, unknown keys, missing money, extraction instant, date coverage và build time. Đây là guardrails kỹ thuật, không tạo thêm primary commercial KPI hoặc coi test pass là insight.
+
+Không sao chép VND/SGD, mapping order_status, observation_id hoặc weighted unit-price metrics của VN thành contract ở ecom khi không có bằng chứng nguồn. Tương tự, không dùng công thức margin/sales/profit của ecom để suy lợi nhuận của VN. Context và metric grain quyết định model, công cụ chỉ thực thi.
+
+Chọn **một lát cắt từ nguồn tới câu trả lời đã kiểm chứng**, rồi mở rộng câu hỏi. VN đã có E2E code/fixture CI nên là ví dụ về hoàn thiện đầu ra; không coi đó là benchmark hiệu năng hoặc bằng chứng nó đúng hơn cho dataset này.

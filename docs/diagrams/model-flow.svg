@@ -36,8 +36,8 @@
   <rect x="474" y="240" width="470" height="340" rx="18" fill="#28253b" stroke="#80709e" stroke-width="1.5"/>
   <text x="498" y="270" class="tag" fill="#edc984">NEXT · DBT VIEWS</text>
   <text x="498" y="310" class="heading">Silver</text>
-  <text x="498" y="358" class="name">stg_ecom_sales</text>
-  <text x="498" y="400" class="name">stg_products</text>
+  <text x="498" y="358" class="name">silver_ecom_sales</text>
+  <text x="498" y="400" class="name">silver_products</text>
   <text x="498" y="442" class="body">Then: customers / regions</text>
   <text x="498" y="485" class="body">LEFT JOIN + unknown flags</text>
   <text x="498" y="526" class="small">Validate order key before roll-up</text>
