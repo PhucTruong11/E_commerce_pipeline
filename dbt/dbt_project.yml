@@ -15,12 +15,11 @@ models:
       +schema: bronze
       +materialized: view
     silver:
-      # Learner drafts stay outside the raw/Bronze checkpoint until implemented.
-      +enabled: false
+      +enabled: true
       +schema: silver
       +materialized: view
     gold:
-      +enabled: false
+      +enabled: true
       +schema: gold
       +materialized: table
 
