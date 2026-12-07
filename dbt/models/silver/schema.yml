@@ -1,0 +1,265 @@
+version: 2
+
+models:
+  - name: silver_customer
+    description: >-
+      Staged customer dimension at customer_id grain. Normalizes non-PII text labels
+      (marital_status, gender, education_level, occupation, home_owner); keeps raw IDs,
+      types, lineage, and private PII columns untouched and excluded from downstream enrichment.
+    data_tests:
+      - snapshot_matches_receipt:
+          arguments:
+            source_table: e_commerce.customer
+      - same_projection_as:
+          arguments:
+            compare_model: ref('bronze_customer')
+            column_names:
+              - customer_id
+              - first_name
+              - last_name
+              - birth_date
+              - email_address
+              - annual_income
+              - _extraction_id
+              - _extracted_at
+              - _source_table
+      - same_column_types_as:
+          arguments:
+            compare_model: ref('bronze_customer')
+    columns:
+      - name: customer_id
+        description: Source customer identifier (untouched).
+        data_tests: [unique, not_null]
+      - name: first_name
+        description: Private customer PII (untouched; never exposed downstream).
+      - name: last_name
+        description: Private customer PII (untouched; never exposed downstream).
+      - name: birth_date
+        description: Private customer birth date (DATE, untouched; never exposed downstream).
+      - name: marital_status
+        description: Normalized marital status label (trimmed, blank to NULL).
+      - name: gender
+        description: Normalized gender label (trimmed, blank to NULL; nullable by contract).
+      - name: email_address
+        description: Private customer PII (untouched; never exposed downstream).
+      - name: annual_income
+        description: Private customer annual income (DECIMAL(20,2), untouched; never exposed downstream).
+      - name: education_level
+        description: Normalized education level label (trimmed, blank to NULL).
+      - name: occupation
+        description: Normalized occupation label (trimmed, blank to NULL).
+      - name: home_owner
+        description: Normalized home owner label (trimmed, blank to NULL).
+
+  - name: silver_products
+    description: >-
+      Staged product dimension at product_code grain. Renames product to product_name and
+      normalizes product_name, category, and subcategory labels while preserving raw product_code
+      and extraction lineage.
+    data_tests:
+      - snapshot_matches_receipt:
+          arguments:
+            source_table: e_commerce.product
+      - same_projection_as:
+          arguments:
+            compare_model: ref('bronze_product')
+            column_names:
+              - product_code
+              - _extraction_id
+              - _extracted_at
+              - _source_table
+    columns:
+      - name: product_code
+        description: Source product identifier (untouched).
+        data_tests: [unique, not_null]
+      - name: product_name
+        description: Normalized product name (from bronze_product.product; trimmed, blank to NULL).
+      - name: category
+        description: Normalized product category (trimmed, blank to NULL).
+      - name: subcategory
+        description: Normalized product subcategory (trimmed, blank to NULL).
+
+  - name: silver_region
+    description: >-
+      Staged region dimension at region_code grain. Normalizes geography labels (city, state,
+      country, region, market) while preserving raw region_code, DECIMAL(12,6) coordinates,
+      and extraction lineage.
+    data_tests:
+      - snapshot_matches_receipt:
+          arguments:
+            source_table: e_commerce.region
+      - same_projection_as:
+          arguments:
+            compare_model: ref('bronze_region')
+            column_names:
+              - region_code
+              - country_latitude
+              - country_longitude
+              - _extraction_id
+              - _extracted_at
+              - _source_table
+      - same_column_types_as:
+          arguments:
+            compare_model: ref('bronze_region')
+    columns:
+      - name: region_code
+        description: Source region identifier (untouched).
+        data_tests: [unique, not_null]
+      - name: city
+        description: Normalized city label (trimmed, blank to NULL).
+      - name: state
+        description: Normalized state label (trimmed, blank to NULL).
+      - name: country
+        description: Normalized country label (trimmed, blank to NULL).
+      - name: country_latitude
+        description: Source latitude (DECIMAL(12,6), untouched).
+      - name: country_longitude
+        description: Source longitude (DECIMAL(12,6), untouched).
+      - name: region
+        description: Normalized region label (trimmed, blank to NULL).
+      - name: market
+        description: Normalized market label (trimmed, blank to NULL).
+
+  - name: silver_ecom_sales
+    description: >-
+      Staged e-commerce sales lines at row_id grain. Normalizes segment label while preserving
+      all source identifiers, dates, DECIMAL financial columns, BIGINT quantity, nulls, and
+      extraction lineage.
+    data_tests:
+      - snapshot_matches_receipt:
+          arguments:
+            source_table: e_commerce.ecom_sales
+      - same_projection_as:
+          arguments:
+            compare_model: ref('bronze_ecom_sales')
+            column_names:
+              - row_id
+              - order_id
+              - order_date
+              - customer_id
+              - region_code
+              - product_code
+              - quantity
+              - sales
+              - discount
+              - profit
+              - _extraction_id
+              - _extracted_at
+              - _source_table
+      - same_column_types_as:
+          arguments:
+            compare_model: ref('bronze_ecom_sales')
+    columns:
+      - name: row_id
+        description: Source sales line primary key (untouched).
+        data_tests: [unique, not_null]
+      - name: order_id
+        description: Source order identifier (not globally conflict-free across customers/regions; untouched).
+        data_tests: [not_null]
+      - name: order_date
+        description: Source order date (DATE, untouched).
+        data_tests: [not_null]
+      - name: customer_id
+        description: Source customer identifier (untouched).
+        data_tests: [not_null]
+      - name: segment
+        description: Normalized customer segment label (trimmed, blank to NULL).
+      - name: region_code
+        description: Source region identifier (untouched; orphans preserved).
+        data_tests: [not_null]
+      - name: product_code
+        description: Source product identifier (untouched; orphans preserved).
+        data_tests: [not_null]
+      - name: quantity
+        description: Source line quantity (BIGINT, untouched).
+        data_tests: [not_null]
+      - name: sales
+        description: Source sales amount (DECIMAL(20,2), nullable by contract).
+      - name: discount
+        description: Source discount rate (DECIMAL(9,6), nullable by contract).
+      - name: profit
+        description: Source profit amount (DECIMAL(20,2), nullable by contract).
+
+  - name: int_order_lines_enriched
+    description: >-
+      Enriched sales lines at row_id grain. Preserves all sales rows and source keys via
+      LEFT JOINs to silver_products, silver_region, and silver_customer, adding non-PII product
+      and geography labels plus lookup-key unknown flags and missing-money flags. Excludes all
+      customer PII columns.
+    data_tests:
+      - snapshot_matches_receipt:
+          arguments:
+            source_table: e_commerce.ecom_sales
+      - same_projection_as:
+          arguments:
+            compare_model: ref('silver_ecom_sales')
+            column_names:
+              - row_id
+              - order_id
+              - order_date
+              - customer_id
+              - segment
+              - region_code
+              - product_code
+              - quantity
+              - sales
+              - discount
+              - profit
+              - _extraction_id
+              - _extracted_at
+              - _source_table
+    columns:
+      - name: row_id
+        description: Sales line primary key (grain).
+        data_tests: [unique, not_null]
+      - name: order_id
+        description: Source order identifier.
+        data_tests: [not_null]
+      - name: order_date
+        description: Source order date (DATE).
+        data_tests: [not_null]
+      - name: customer_id
+        description: Source customer identifier (retained for lookup/internal fact; no PII attached).
+        data_tests: [not_null]
+      - name: segment
+        description: Normalized customer segment label.
+      - name: region_code
+        description: Source region code (preserved even when orphan).
+        data_tests: [not_null]
+      - name: product_code
+        description: Source product code (preserved even when orphan).
+        data_tests: [not_null]
+      - name: quantity
+        description: Line quantity (BIGINT).
+        data_tests: [not_null]
+      - name: sales
+        description: Line sales amount (DECIMAL(20,2), NULL preserved).
+      - name: discount
+        description: Line discount rate (DECIMAL(9,6), NULL preserved).
+      - name: profit
+        description: Line profit amount (DECIMAL(20,2), NULL preserved).
+      - name: product_name
+        description: Normalized product name from silver_products (NULL if orphan or blank).
+      - name: category
+        description: Normalized product category from silver_products (NULL if orphan or blank).
+      - name: subcategory
+        description: Normalized product subcategory from silver_products (NULL if orphan or blank).
+      - name: country
+        description: Normalized country from silver_region (NULL if orphan or blank).
+      - name: market
+        description: Normalized market from silver_region (NULL if orphan or blank).
+      - name: is_unknown_customer
+        description: True when customer_id did not match silver_customer.customer_id.
+        data_tests: [not_null]
+      - name: is_unknown_product
+        description: True when product_code did not match silver_products.product_code.
+        data_tests: [not_null]
+      - name: is_unknown_region
+        description: True when region_code did not match silver_region.region_code.
+        data_tests: [not_null]
+      - name: is_missing_sales
+        description: True when sales is NULL.
+        data_tests: [not_null]
+      - name: is_missing_profit
+        description: True when profit is NULL.
+        data_tests: [not_null]

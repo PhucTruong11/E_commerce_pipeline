@@ -1,7 +1,7 @@
-SELECT
+select
     product_code,
-    {{ normalize_label('product') }} AS product_name,
-    {{ normalize_label('catgory') }} AS category,
-    {{ normalize_label('subcategory') }} AS subcategory,
+    {{ normalize_label('product') }} as product_name,
+    {{ normalize_label('category') }} as category,
+    {{ normalize_label('subcategory') }} as subcategory,
     {{ extraction_lineage() }}
-FROM {{ ref('bronze_product') }}
+from {{ ref('bronze_product') }}
