@@ -1,0 +1,361 @@
+version: 2
+
+models:
+  - name: fct_order_lines
+    description: >
+      Sales-line fact table at grain row_id. Preserves all source sales lines, unknown dimension
+      lookups, missing money values, exact DECIMAL precision, and extraction lineage. Excludes
+      customer PII.
+    config:
+      contract:
+        enforced: true
+    data_tests:
+      - snapshot_matches_receipt:
+          arguments:
+            source_table: e_commerce.ecom_sales
+      - same_projection_as:
+          arguments:
+            compare_model: ref('int_order_lines_enriched')
+            column_names:
+              - row_id
+              - order_id
+              - order_date
+              - customer_id
+              - product_code
+              - region_code
+              - segment
+              - country
+              - market
+              - product_name
+              - category
+              - subcategory
+              - quantity
+              - sales
+              - discount
+              - profit
+              - is_unknown_customer
+              - is_unknown_product
+              - is_unknown_region
+              - is_missing_sales
+              - is_missing_profit
+              - _extraction_id
+              - _extracted_at
+              - _source_table
+    columns:
+      - name: row_id
+        data_type: varchar
+        description: Source sales line primary key.
+        data_tests: [unique, not_null]
+      - name: order_id
+        data_type: varchar
+        description: Source order identifier (non-unique across lines; see mart_data_quality for header conflict audit).
+        data_tests: [not_null]
+      - name: order_date
+        data_type: date
+        description: Source order date.
+        data_tests: [not_null]
+      - name: customer_id
+        data_type: varchar
+        description: Source customer identifier (preserved even when orphan; no customer PII joined).
+        data_tests: [not_null]
+      - name: product_code
+        data_type: varchar
+        description: Source product identifier (preserved even when orphan).
+        data_tests: [not_null]
+      - name: region_code
+        data_type: varchar
+        description: Source region identifier (preserved even when orphan).
+        data_tests: [not_null]
+      - name: segment
+        data_type: varchar
+        description: Normalized customer segment label from sales line (nullable if blank in source).
+      - name: country
+        data_type: varchar
+        description: Normalized country label from region lookup (NULL when region is unknown).
+      - name: market
+        data_type: varchar
+        description: Normalized market label from region lookup (NULL when region is unknown).
+      - name: product_name
+        data_type: varchar
+        description: Normalized product name from product lookup (NULL when product is unknown).
+      - name: category
+        data_type: varchar
+        description: Normalized product category from product lookup (NULL when product is unknown).
+      - name: subcategory
+        data_type: varchar
+        description: Normalized product subcategory from product lookup (NULL when product is unknown).
+      - name: quantity
+        data_type: bigint
+        description: Source line item quantity.
+        data_tests: [not_null]
+      - name: sales
+        data_type: decimal(20,2)
+        description: Source-reported line sales amount (nullable; never coalesced to zero).
+      - name: discount
+        data_type: decimal(9,6)
+        description: Source-reported line discount rate (nullable).
+      - name: profit
+        data_type: decimal(20,2)
+        description: Source-reported line profit amount (nullable; may be negative).
+      - name: is_unknown_customer
+        data_type: boolean
+        description: True when customer_id did not match silver_customer.
+        data_tests: [not_null]
+      - name: is_unknown_product
+        data_type: boolean
+        description: True when product_code did not match silver_products.
+        data_tests: [not_null]
+      - name: is_unknown_region
+        data_type: boolean
+        description: True when region_code did not match silver_region.
+        data_tests: [not_null]
+      - name: is_missing_sales
+        data_type: boolean
+        description: True when sales is NULL on this line.
+        data_tests: [not_null]
+      - name: is_missing_profit
+        data_type: boolean
+        description: True when profit is NULL on this line.
+        data_tests: [not_null]
+      - name: _extraction_id
+        data_type: varchar
+        description: Extraction identifier matching the validated_raw receipt.
+        data_tests: [not_null]
+      - name: _extracted_at
+        data_type: timestamp with time zone
+        description: Source snapshot extraction timestamp matching the validated_raw receipt.
+        data_tests: [not_null]
+      - name: _source_table
+        data_type: varchar
+        description: Source table identifier from extraction lineage.
+        data_tests: [not_null]
+
+  - name: mart_monthly_performance
+    description: >
+      Monthly commercial performance mart at grain month x market x segment, preserving NULL/unknown
+      market and segment buckets. Reports line_count (not order count) and computes profit_margin as
+      ratio-of-sums only when money is complete and sales denominator is non-zero.
+    config:
+      contract:
+        enforced: true
+    data_tests:
+      - unique_combination:
+          arguments:
+            column_names: [month, market, segment]
+    columns:
+      - name: month
+        data_type: date
+        description: First day of order_date calendar month.
+        data_tests: [not_null]
+      - name: market
+        data_type: varchar
+        description: Market bucket (NULL represents unknown region lookup).
+      - name: segment
+        data_type: varchar
+        description: Segment bucket (NULL represents missing/blank segment).
+      - name: line_count
+        data_type: bigint
+        description: Number of sales lines in this month x market x segment bucket.
+        data_tests: [not_null]
+      - name: quantity
+        data_type: bigint
+        description: Sum of line quantities.
+        data_tests: [not_null]
+      - name: sales
+        data_type: decimal(38,2)
+        description: Sum of observed source-reported sales (exact DECIMAL; NULL if all lines missing sales).
+      - name: profit
+        data_type: decimal(38,2)
+        description: Sum of observed source-reported profit (exact DECIMAL; NULL if all lines missing profit).
+      - name: missing_sales_lines
+        data_type: bigint
+        description: Count of lines in this bucket where sales is NULL.
+        data_tests: [not_null]
+      - name: missing_profit_lines
+        data_type: bigint
+        description: Count of lines in this bucket where profit is NULL.
+        data_tests: [not_null]
+      - name: profit_margin
+        data_type: double
+        description: Ratio of sums SUM(profit)/NULLIF(SUM(sales),0) when missing_sales_lines=0 and missing_profit_lines=0; else NULL.
+      - name: _extraction_id
+        data_type: varchar
+        description: Extraction identifier matching the validated_raw receipt.
+        data_tests: [not_null]
+      - name: _extracted_at
+        data_type: timestamp with time zone
+        description: Source snapshot extraction timestamp.
+        data_tests: [not_null]
+
+  - name: mart_product_performance
+    description: >
+      Monthly product performance mart at grain month x product_code, preserving unknown product
+      buckets without merging distinct product_codes by name.
+    config:
+      contract:
+        enforced: true
+    data_tests:
+      - unique_combination:
+          arguments:
+            column_names: [month, product_code]
+    columns:
+      - name: month
+        data_type: date
+        description: First day of order_date calendar month.
+        data_tests: [not_null]
+      - name: product_code
+        data_type: varchar
+        description: Source product identifier (preserved even when orphan).
+        data_tests: [not_null]
+      - name: product_name
+        data_type: varchar
+        description: Normalized product name (NULL for unknown product_code).
+      - name: category
+        data_type: varchar
+        description: Normalized product category (NULL for unknown product_code).
+      - name: subcategory
+        data_type: varchar
+        description: Normalized product subcategory (NULL for unknown product_code).
+      - name: line_count
+        data_type: bigint
+        description: Number of sales lines in this month x product_code bucket.
+        data_tests: [not_null]
+      - name: quantity
+        data_type: bigint
+        description: Sum of line quantities.
+        data_tests: [not_null]
+      - name: sales
+        data_type: decimal(38,2)
+        description: Sum of observed source-reported sales (exact DECIMAL; NULL if all lines missing sales).
+      - name: profit
+        data_type: decimal(38,2)
+        description: Sum of observed source-reported profit (exact DECIMAL; NULL if all lines missing profit).
+      - name: missing_sales_lines
+        data_type: bigint
+        description: Count of lines in this bucket where sales is NULL.
+        data_tests: [not_null]
+      - name: missing_profit_lines
+        data_type: bigint
+        description: Count of lines in this bucket where profit is NULL.
+        data_tests: [not_null]
+      - name: profit_margin
+        data_type: double
+        description: Ratio of sums SUM(profit)/NULLIF(SUM(sales),0) when missing_sales_lines=0 and missing_profit_lines=0; else NULL.
+      - name: _extraction_id
+        data_type: varchar
+        description: Extraction identifier matching the validated_raw receipt.
+        data_tests: [not_null]
+      - name: _extracted_at
+        data_type: timestamp with time zone
+        description: Source snapshot extraction timestamp.
+        data_tests: [not_null]
+
+  - name: mart_data_quality
+    description: >
+      Snapshot-level data quality mart at grain extraction_id. Surfaces dynamic unknown dimension
+      line counts (individual and exact union), missing money counts, unknown sales exposure, and
+      order_id header/region conflict coverage without hardcoded thresholds or PII.
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: extraction_id
+        data_type: varchar
+        description: Extraction identifier matching the validated_raw receipt.
+        data_tests: [unique, not_null]
+      - name: sales_line_count
+        data_type: bigint
+        description: Total sales lines in the snapshot.
+        data_tests: [not_null]
+      - name: distinct_order_count
+        data_type: bigint
+        description: Count of distinct source order_id values across sales lines.
+        data_tests: [not_null]
+      - name: unknown_customer_line_count
+        data_type: bigint
+        description: Sales lines where customer_id did not match silver_customer.
+        data_tests: [not_null]
+      - name: unknown_product_line_count
+        data_type: bigint
+        description: Sales lines where product_code did not match silver_products.
+        data_tests: [not_null]
+      - name: unknown_region_line_count
+        data_type: bigint
+        description: Sales lines where region_code did not match silver_region.
+        data_tests: [not_null]
+      - name: any_unknown_dimension_line_count
+        data_type: bigint
+        description: Exact union count of sales lines missing at least one dimension lookup (never summed from overlapping sets).
+        data_tests: [not_null]
+      - name: missing_sales_line_count
+        data_type: bigint
+        description: Sales lines where sales is NULL.
+        data_tests: [not_null]
+      - name: missing_profit_line_count
+        data_type: bigint
+        description: Sales lines where profit is NULL.
+        data_tests: [not_null]
+      - name: missing_discount_line_count
+        data_type: bigint
+        description: Sales lines where discount is NULL.
+        data_tests: [not_null]
+      - name: unknown_sales_amount
+        data_type: decimal(38,2)
+        description: Sum of observed sales across lines with any unknown dimension lookup (0.00 when no unknown lines exist; NULL only if unknown lines exist with all-NULL sales).
+      - name: order_header_conflict_order_count
+        data_type: bigint
+        description: Distinct order_id values with >1 customer_id, order_date, or segment, or NULL in any of those header fields.
+        data_tests: [not_null]
+      - name: order_header_conflict_line_count
+        data_type: bigint
+        description: Total sales lines belonging to order_id values with header conflicts.
+        data_tests: [not_null]
+      - name: order_region_conflict_order_count
+        data_type: bigint
+        description: Distinct order_id values with >1 region_code or NULL region_code.
+        data_tests: [not_null]
+      - name: order_region_conflict_line_count
+        data_type: bigint
+        description: Total sales lines belonging to order_id values with region_code conflicts.
+        data_tests: [not_null]
+      - name: _extracted_at
+        data_type: timestamp with time zone
+        description: Source snapshot extraction timestamp matching the validated_raw receipt.
+        data_tests: [not_null]
+
+  - name: mart_pipeline_metadata
+    description: >
+      Snapshot-level pipeline metadata mart at grain extraction_id. Keeps source_snapshot_at
+      distinct from dbt built_at and reports order_date coverage and line/order counts.
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: extraction_id
+        data_type: varchar
+        description: Extraction identifier matching the validated_raw receipt.
+        data_tests: [unique, not_null]
+      - name: source_snapshot_at
+        data_type: timestamp with time zone
+        description: Source snapshot extraction instant preserved from _extracted_at.
+        data_tests: [not_null]
+      - name: min_order_date
+        data_type: date
+        description: Earliest order_date present in fct_order_lines.
+        data_tests: [not_null]
+      - name: max_order_date
+        data_type: date
+        description: Latest order_date present in fct_order_lines.
+        data_tests: [not_null]
+      - name: sales_line_count
+        data_type: bigint
+        description: Total sales lines in fct_order_lines.
+        data_tests: [not_null]
+      - name: distinct_order_count
+        data_type: bigint
+        description: Distinct source order_id values in fct_order_lines.
+        data_tests: [not_null]
+      - name: built_at
+        data_type: timestamp with time zone
+        description: Timestamp when dbt materialized this Gold table.
+        data_tests: [not_null]
