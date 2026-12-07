@@ -1,6 +1,6 @@
 # Plan raw → Gold · contracts, clean, macros và tests
 
-> Cập nhật 06/12/2026: đã triển khai và kiểm chứng tests raw/Bronze + guarded DbtBuild/DbtTest. Silver/Gold vẫn là kế hoạch thực hành, chưa được triển khai. Đây là plan kỹ thuật duy nhất, đi cùng [business-questions.md](business-questions.md); evidence 24/10 và 06/12 được giữ riêng ở mục 10.
+> Cập nhật 07/12/2026: đã triển khai và kiểm chứng đầy đủ raw → Bronze → Silver → Gold (14 models, 136 dbt tests, lineage verification, independent raw→Gold DQ audit và 27 nhóm fixture). `int_orders_aggregated`/`fct_orders` tạm hoãn theo order gate do phát hiện 11 `order_id` (35 dòng) có >1 `customer_id` trên snapshot thật (được công bố động trong `gold.mart_data_quality`). Đây là plan kỹ thuật duy nhất, đi cùng [business-questions.md](business-questions.md); evidence 24/10, 06/12 và 07/12 được giữ riêng ở mục 10.
 
 Đọc thêm [đối chiếu VN_commerce và quyết định tối ưu](#comparison). Đọc theo thứ tự: [trạng thái](#status) → [yêu cầu](#requirements) → [raw](#raw) → [Bronze](#bronze) → [macros](#macros) → [Silver](#silver) → [Gold](#gold) → [test matrix](#tests) → [cách chạy/checkpoint](#run). [Evidence](#evidence) giữ các kết quả ngày 24/10/2026.
 
@@ -14,10 +14,10 @@
                                       ↓ source('raw', ...)
                                 bronze.bronze_*       [4 views đã kiểm]
                                       ↓ ref('bronze_*')
-                                silver.silver_*/int_* [4 staging drafts; chưa build/đối soát]
+                                silver.silver_*/int_* [5 views đã kiểm; order roll-up hoãn do order gate]
                                       ↓ ref(...)
-                                gold.fct_*/mart_*     [chưa triển khai]
-                                      ↓ tests + reconciliation + publish
+                                gold.fct_*/mart_*     [5 tables có enforced contracts đã kiểm]
+                                      ↓ 136 tests + lineage + DQ audit
                                 Gold release → SQL / Streamlit [chưa triển khai]
 ```
 
@@ -26,11 +26,12 @@
 | Bootstrap CSV → PostgreSQL + ledger; retry | Đã chạy, tổng 100.889 dòng; retry skipped, không reset nguồn |
 | PostgreSQL → DuckDB raw | Đã chạy full snapshot; hash/count/null/totals/lineage và read-only reopen đạt |
 | 4 Bronze views + extraction_lineage macro | Đã build và đối soát raw ↔ Bronze; không mất/thừa/thay dữ liệu |
-| dbt source/model data tests | **35 tests đã đạt trên snapshot thật ngày 06/12; 20 nhóm fixture ingestion/dbt đạt** |
-| normalize_label / safe_ratio | Đã có SQL trong working tree; chưa được build/fixture-test ở đợt review này |
-| Silver / Gold | Có 4 file Silver draft, chưa hoàn tất; Gold chưa có |
-| Guarded raw/Bronze build/test | Đã có DbtBuild/DbtTest; copy private, lock, receipt/hash/schema/lineage guards; chưa có full refresh hoặc Gold publish |
-| Streamlit, DAG Airflow, CDC | Chưa triển khai; nằm sau các mốc modeling/analytics đầu |
+| normalize_label / safe_ratio | Đã sửa tên file `normalize_label.sql`; đã kiểm behavioral fixtures |
+| 5 Silver views + `silver/schema.yml` | **Đã build và kiểm chứng 07/12** (`silver_customer`, `silver_products`, `silver_region`, `silver_ecom_sales`, `int_order_lines_enriched`); `int_orders_aggregated` hoãn do order gate |
+| 5 Gold tables + enforced contracts + `gold/schema.yml` | **Đã build và kiểm chứng 07/12** (`fct_order_lines`, `mart_monthly_performance`, `mart_product_performance`, `mart_data_quality`, `mart_pipeline_metadata`, 0 cột PII); `fct_orders` hoãn do order gate |
+| dbt source/model/DQ tests + lineage | **136 tests đạt trên snapshot thật 07/12; lineage `raw → bronze → silver → gold` verified; 27 nhóm fixture đạt** |
+| Guarded raw → Gold build/test | Đã có `DbtBuild`/`DbtTest` full-DAG + `lineage.json` + independent DQ audit; chưa có combined extract-to-publish hoặc Gold serving release |
+| SQL analyses, Streamlit, DAG Airflow, CDC | Chưa triển khai; là các mốc C5–C7 tiếp theo |
 
 Trong toàn plan dùng đúng tên models thực **bronze_customer, bronze_product, bronze_region, bronze_ecom_sales**. Không còn dùng tên ví dụ brz_* hoặc brronze_ecom_sales. Các đoạn ghi “mẫu” cần bạn tạo và kiểm chứng, không phải file đã tồn tại.
 
@@ -52,27 +53,27 @@ Trong toàn plan dùng đúng tên models thực **bronze_customer, bronze_produ
 ```text
 ingestion/loaders/postgres_to_duckdb.py     # ĐÃ CÓ: raw loader
 scripts/Invoke-Dev.ps1 + environment.py     # ĐÃ CÓ: environment/bootstrap/extract/DbtBuild/DbtTest
-scripts/dbt_tasks.py                       # ĐÃ CÓ: guarded raw/Bronze runner
+scripts/dbt_tasks.py                       # ĐÃ CÓ: guarded raw→Gold runner + lineage + DQ audit
 dbt/
 ├── models/
 │   ├── raw/sources.yml                    # ĐÃ CÓ: keys/required fields/snapshot tests
 │   ├── bronze/bronze_{customer,product,region,ecom_sales}.sql  # ĐÃ CÓ
 │   ├── bronze/schema.yml                  # ĐÃ CÓ: keys/exact rows/column types
-│   ├── silver/silver_{customer,products,region,ecom_sales}.sql # DRAFT, cần hoàn thiện/test
-│   ├── silver/int_order_lines_enriched.sql # CẦN VIẾT
-│   ├── silver/int_orders_aggregated.sql    # SAU ORDER CONTRACT
-│   ├── silver/schema.yml                  # CẦN VIẾT
-│   ├── gold/fct_order_lines.sql, fct_orders.sql              # CẦN VIẾT
-│   ├── gold/mart_product_performance.sql, mart_monthly_performance.sql
-│   ├── gold/mart_data_quality.sql, mart_pipeline_metadata.sql # ĐỀ XUẤT, chưa tạo
-│   └── gold/schema.yml                    # CẦN VIẾT: contracts + data tests
+│   ├── silver/silver_{customer,products,region,ecom_sales}.sql # ĐÃ CÓ (đã kiểm 07/12)
+│   ├── silver/int_order_lines_enriched.sql # ĐÃ CÓ (đã kiểm 07/12)
+│   ├── silver/int_orders_aggregated.sql    # HOÃN (order header conflict trên snapshot thật)
+│   ├── silver/schema.yml                  # ĐÃ CÓ (đã kiểm 07/12)
+│   ├── gold/fct_order_lines.sql           # ĐÃ CÓ (enforced contract, 0 PII)
+│   ├── gold/fct_orders.sql                # HOÃN (chờ xử lý order header conflict)
+│   ├── gold/mart_product_performance.sql, mart_monthly_performance.sql # ĐÃ CÓ
+│   ├── gold/mart_data_quality.sql, mart_pipeline_metadata.sql          # ĐÃ CÓ
+│   └── gold/schema.yml                    # ĐÃ CÓ: enforced contracts + data tests
 ├── macros/generate_schema_name.sql        # ĐÃ CÓ; model schemas bronze/silver/gold
 ├── macros/extraction_lineage.sql          # ĐÃ CÓ
-├── macros/normalizze_label.sql, safe_ratio.sql              # ĐÃ CÓ SQL; cần tests
-├── tests/generic/{same_rows_as,same_column_types_as,snapshot_matches_receipt}.sql # ĐÃ CÓ
-├── tests/bronze_control_totals.sql         # ĐÃ CÓ
-├── tests/generic/unique_combination.sql, order_header_consistency.sql # MẪU, chưa tạo
-└── analyses/                              # B01–B06/Q01–Q15 khi có contracts
+├── macros/normalize_label.sql, safe_ratio.sql # ĐÃ CÓ (đã kiểm fixtures)
+├── tests/generic/{same_rows_as,same_projection_as,same_column_types_as,snapshot_matches_receipt,unique_combination}.sql # ĐÃ CÓ
+├── tests/{bronze_control_totals,silver_gold_control_totals,gold_quality_reconciliation}.sql # ĐÃ CÓ
+└── analyses/                              # B01–B06/Q01–Q15 (C5, chưa triển khai)
 analysis/reports/                          # Evidence và insight đã rà PII
 ```
 
@@ -505,17 +506,32 @@ Lệnh này không nối extract → Silver → Gold → publish thành một re
 | --- | --- | --- |
 | C0 · Đã có | Source/raw + 4 Bronze views | Evidence mục 10; giữ đúng names/snapshot, không ghi đè lịch sử |
 | C1 · Đã đạt 06/12 | 35 raw/Bronze dbt tests, guarded DbtBuild/DbtTest, 20 nhóm fixture; CI còn backlog | Snapshot thật 100.889 dòng đạt; raw và last-good build được bảo toàn; artifacts theo mục 10 |
-| C2 | normalize_label + silver_products/silver_ecom_sales, rồi customers/regions | Keys/types/finance/lineage giữ nguyên; clean labels đúng rule; null/unmapped coverage rõ |
-| C3 | int_order_lines_enriched, unknowns và order contract | No fan-out/drop; reconcile counts/totals; order scope/header/missing-money policy được chốt |
-| C4 | fct_order_lines, marts monthly/product + quality/metadata; fct_orders chỉ khi order gate đạt | Grain/roll-up/period/currency gates đạt; facts hỗ trợ B01–B04 |
-| C5 | SQL analyses và báo cáo evidence | Metric definitions + units/window/population; 3–5 findings nếu đủ evidence, actions/caveats/validation |
-| C6 | Gold-only publish → Streamlit | Chỉ chọn approved Gold models/columns, PII review, immutable release/read-only reopen, atomically switch active pointer; publish failure giữ release tốt cũ |
-| C7 · Sau P1 | RFM/basket, Airflow DAG, CDC hoặc standalone portability | Review nhu cầu, contracts và resources riêng; không dựng thêm infra chỉ để tăng số tools |
+| C2 · Đã đạt 07/12 | `normalize_label.sql` + 4 Silver staging views + `silver/schema.yml` | Keys/types/DECIMAL/lineage giữ nguyên; clean labels đúng rule; 0 mất/thừa dòng |
+| C3 · Đã đạt 07/12 | `int_order_lines_enriched` + profiling order scope | No fan-out/drop; orphans preserved (0/2/2, union=3); phát hiện 11 `order_id` (35 dòng) xung đột `customer_id` → hoãn order roll-up theo gate |
+| C4 · Đã đạt 07/12 | 5 Gold tables (`fct_order_lines`, `mart_monthly_performance`, `mart_product_performance`, `mart_data_quality`, `mart_pipeline_metadata`), 136 tests, lineage & DQ audit, 27 fixtures | Enforced contracts, 0 PII ở Gold, lineage `raw→bronze→silver→gold` verified, totals/orphans/conflicts đối soát đạt; `fct_orders` hoãn chờ chính sách order conflict |
+| C5 · Kế hoạch | SQL analyses và báo cáo evidence | Metric definitions + units/window/population; 3–5 findings nếu đủ evidence, actions/caveats/validation |
+| C6 · Kế hoạch | Gold-only publish → Streamlit | Chỉ chọn approved Gold models/columns, PII review, immutable release/read-only reopen, atomically switch active pointer; publish failure giữ release tốt cũ |
+| C7 · Sau P1 | `fct_orders` (sau order policy), RFM/basket, Airflow DAG, CI, CDC hoặc standalone portability | Review nhu cầu, contracts và resources riêng; không dựng thêm infra chỉ để tăng số tools |
 
 Gold serving chạy tách writer; request dùng một immutable release. Bản inspection DataGrip không phải serving release và không tự refresh sau build. Chưa có retention tự động: logs/candidates/artifacts/releases vẫn tăng; chỉ cleanup đúng scope khi không có writer, không prune --volumes. Standalone Compose cho người chưa có shared platform chưa triển khai.
 
 <a id="evidence"></a>
 ## 10. Evidence đã có · giữ từ 4 plan cũ
+
+### Silver/Gold quality, lineage và DQ checkpoint · 07/12/2026
+
+- Rebuild `ecom-runtime:local-v1` (Airflow scheduler OFF, manual budget `2304/8192 MiB`); không thay PostgreSQL data/roles, secrets, shared services hay candidate `raw` gốc.
+- Target vẫn là **snapshot 28f756d06b334dfca12f078774f00db9 ngày 24/10** (`2026-10-24T12:10:41.882644+00:00`, 100.889 dòng).
+- `DbtBuild` run `bda9b73de1ed4315be2804d4e0960b77`: **14/14 models success** (`bronze`: 4 views, `silver`: 5 views, `gold`: 5 tables có `contract: enforced: true`) + **136/136 dbt tests pass**; `dbt_code_sha256`: `a19f16d1e400cd89106c7db95578e73c199171da415be7375e50d7cf24092b23`. Private last-good pointer `/state/artifacts/dbt-build/28f756d06b334dfca12f078774f00db9.json` trỏ tới `bda9b73de1ed4315be2804d4e0960b77` (chưa phải Gold serving release).
+- `DbtTest` run `cc5add84dc134fe286da776e2796b516`: **136/136 dbt tests pass** trên bản sao private mới với `dbt_code_sha256` khớp tuyệt đối.
+- Lineage (`lineage.json` giống nhau ở cả Build và Test): `status: verified`, `layer_counts: {raw: 4, bronze: 4, silver: 5, gold: 5}`, đúng hướng `raw → bronze → silver → gold` (0 skip, 0 cycle, 0 unreferenced model).
+- Independent read-only DQ audit `raw → Gold`:
+  - Dimensions khớp 100%: `customer=17.415`, `product=28.356`, `region=3.828`.
+  - Sales khớp xuyên `raw → bronze → silver → int_order_lines_enriched → fct_order_lines → marts`: `51.290` lines, `25.728` distinct `order_id`, ngày `2020-01-01..2023-12-31`, `quantity=277.778`, `sales=6.517.674,00`, `profit=1.065.413,58`, missing `sales/profit/discount = 0/0/0`; `mart_monthly_performance=721` dòng, `mart_product_performance=39.652` dòng.
+  - `gold.mart_data_quality` (1 dòng): orphans `customer=0 / product=2 / region=2`, exact union `any_unknown_dimension_line_count=3`, `unknown_sales_amount=506,00`; order conflicts: `header=11 orders / 35 lines`, `region=26 orders / 95 lines` (do đó `int_orders_aggregated`/`fct_orders` tạm hoãn theo order gate).
+  - `gold.mart_pipeline_metadata` (1 dòng): `source_snapshot_at=2026-10-24T12:10:41.882644+00:00` tách biệt với `built_at=2026-12-07T08:08:57.213984+00:00`.
+  - Privacy & precision: `gold_pii_columns_detected=0` trong `int_order_lines_enriched` và toàn bộ 5 bảng `gold.*`; mọi cột tiền/discount/tọa độ giữ nguyên `DECIMAL`.
+- `tests/integration/test_ingestion.py`: **27/27 nhóm synthetic fixture pass** (20 nhóm cũ + 7 nhóm mới kiểm Silver/Gold/Lineage/DQ/PII và các ca âm tính).
 
 ### Raw/Bronze quality checkpoint · 06/12/2026
 

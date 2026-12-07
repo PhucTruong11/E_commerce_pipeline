@@ -1,8 +1,8 @@
 # Business questions · trọng tâm commercial analytics
 
-> Cập nhật 06/12/2026 sau checkpoint raw/Bronze tests. Đây là một trong **hai plan chính thức**: file này trả lời “phân tích để hỗ trợ quyết định gì?”, [raw-to-gold.md](raw-to-gold.md) trả lời “xây, clean và kiểm chứng dữ liệu thế nào?”. Tests kỹ thuật không thay cho insight kinh doanh.
+> Cập nhật 07/12/2026 sau checkpoint Silver/Gold (C2–C4). Đây là một trong **hai plan chính thức**: file này trả lời “phân tích để hỗ trợ quyết định gì?”, [raw-to-gold.md](raw-to-gold.md) trả lời “xây, clean và kiểm chứng dữ liệu thế nào?”. Tests kỹ thuật không thay cho insight kinh doanh.
 
-**Hiện trạng:** 4 CSV đã bootstrap vào PostgreSQL, extract vào DuckDB raw và 4 Bronze views đã build/đối soát. 35 dbt data tests và guarded build/test đã đạt trên snapshot cũ 24/10; có 4 file Silver draft đang disabled, chưa hoàn thiện/kiểm chứng; Gold, analyses, Gold publication và Streamlit chưa triển khai. Không lấy row counts/loader receipts làm phát hiện thương mại.
+**Hiện trạng:** 4 CSV đã bootstrap vào PostgreSQL, extract vào DuckDB raw (`28f756d06b334dfca12f078774f00db9`, snapshot 24/10) và đã build/kiểm chứng đầy đủ **14 dbt models** (4 Bronze views, 5 Silver views, 5 Gold tables có enforced contracts & 0 PII) cùng **136 dbt tests**, lineage `raw → Gold`, independent DQ audit và 27 nhóm fixture. Profiling xác nhận **11 `order_id` (35 dòng) có >1 `customer_id`** và **26 `order_id` (95 dòng) có >1 `region_code`**, nên `fct_orders` tạm hoãn theo order gate và các bộ đếm xung đột được công bố trong `gold.mart_data_quality`. SQL analyses (C5), báo cáo insight, Gold-only publication và Streamlit (C6) là các mốc tiếp theo. Không lấy row counts/loader receipts làm phát hiện thương mại.
 
 **Cách dùng khi làm:** chọn một B-ID → ghi metric/grain/population/kỳ và điều kiện còn mở → chọn model/tests cần thiết trong raw-to-gold → viết SQL → review evidence và kết luận. P1 làm B01–B04; P2 B05–B06 sau khi đủ điều kiện.
 
