@@ -19,6 +19,10 @@ P1: hiệu quả/lỗ, discount, product mix và xu hướng; P2: khách hàng/R
 Sơ đồ dưới bổ sung các bước kiểm tra, writer lock và publication cần có khi triển khai toàn bộ luồng:
 
 ```mermaid
+---
+config:
+  look: classic
+---
 flowchart TB
     BQ["Business questions + metric/grain<br/>B01–B04 trước, B05–B06 sau"] -.-> S
     CSV["4 CSV gốc<br/>read-only + SHA-256"] --> CHECK["Python validate<br/>headers, types, PK, orphan counts, Decimal/date"]
