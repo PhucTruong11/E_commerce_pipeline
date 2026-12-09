@@ -7,6 +7,10 @@
 ## 1. Hiểu đúng thành phần đang dùng
 
 ```mermaid
+---
+config:
+  look: classic
+---
 flowchart LR
     CSV[4 CSV local<br/>mount chỉ đọc] --> R[Container ecom-runtime<br/>chạy theo lệnh rồi tự xóa]
     R -->|ecom_reader: đọc nguồn| PG[(PostgreSQL dùng chung<br/>DB ecom_source_dev)]
