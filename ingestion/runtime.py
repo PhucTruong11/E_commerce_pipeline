@@ -2,7 +2,6 @@
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -42,6 +41,9 @@ def guard_pg_identity(conn, expected_user):
 
 @contextmanager
 def build_lock():
+    # Only the Linux runtime acquires the volume lock. Offline checks need no writer.
+    import fcntl
+
     root = Path(os.environ.get('BUILD_DIR', '/state/build')).resolve()
     if root != Path('/state/build'):
         raise PipelineError('BUILD_DIR must point to the project build volume')
