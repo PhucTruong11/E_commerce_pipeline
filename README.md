@@ -27,7 +27,7 @@ Business roles trong plan là giả định học tập. Chưa có nghiên cứu
 
 ## Từ dữ liệu tới bằng chứng
 
-[Sơ đồ câu hỏi kinh doanh](docs/diagrams/data-flow.svg) · [Sơ đồ grain và model](docs/diagrams/model-flow.svg)
+[Sơ đồ tổng quan](docs/diagrams/overview.svg) · [Luồng công nghệ](docs/diagrams/tech-stack-flow.svg)
 
 **4 CSV → PostgreSQL → DuckDB raw → Bronze → Silver → Gold.** Python đọc bốn bảng trong cùng một snapshot. dbt tạo các view và bảng trong DuckDB. Mỗi lần build dùng một bản sao riêng.
 
@@ -45,8 +45,6 @@ Tests bảo vệ kết luận: đúng grain, không mất hoặc nhân dòng khi
 | `analysis/reports/` | Phát hiện, evidence, tác động/quy mô, hành động đề xuất và giới hạn | Chưa có báo cáo |
 
 **Giới hạn khi đọc số liệu.** Trong snapshot gốc có 11 mã đơn gắn với nhiều khách hàng và 26 mã đơn gắn với nhiều vùng. Phân tích lỗ theo `row_id` trước. Chờ [quy tắc xác định đơn hàng](docs/plans/raw-to-gold.md#silver) để tính AOV và tỷ lệ đơn lỗ. Bản build nội bộ vẫn có `customer_id`.
-
-![Grain và models dự kiến gắn với từng nhóm câu hỏi business](docs/diagrams/model-flow.svg)
 
 Đầu ra phân tích hướng tới 3–5 phát hiện có bằng chứng, hoặc ít hơn nếu dữ liệu chưa đủ. Mỗi phát hiện ghi metric/đơn vị/kỳ/population, model/SQL, extraction/code/run metadata, quy mô ảnh hưởng và cách kiểm chứng giả thuyết.
 
@@ -71,7 +69,7 @@ Quy tắc metric/grain chi tiết nằm trong [data modeling](docs/data-modeling
 
 [![Luồng Docker, PostgreSQL, Python, DuckDB, dbt và cách kiểm tra trước khi đổi bản build](docs/diagrams/tech-stack-flow.png)](docs/diagrams/tech-stack-flow.svg)
 
-[Phóng to sơ đồ công nghệ](docs/diagrams/tech-stack-flow.svg) · [Kiến trúc chi tiết](docs/architecture.md) · [Nguồn logo](docs/diagrams/tech-logos.json). Airflow và PostgreSQL dùng chung platform. DAG của dự án, bản phát hành Gold và Streamlit nằm trong [roadmap](docs/roadmap.md).
+[Phóng to sơ đồ công nghệ](docs/diagrams/tech-stack-flow.svg) · [Kiến trúc chi tiết](docs/architecture.md). Airflow và PostgreSQL dùng chung platform. DAG của dự án, bản phát hành Gold và Streamlit nằm trong [roadmap](docs/roadmap.md).
 
 - **PostgreSQL + Python:** bootstrap 4 CSV và ledger trong transaction; retry baseline trả skipped; extractor đọc một snapshot nhất quán qua reader riêng.
 - **DuckDB + Docker** ghi tối đa 1.000 dòng mỗi lô, kiểm SHA-256 theo khóa và mở lại file ở chế độ chỉ đọc. 27 nhóm test tích hợp đạt trên PostgreSQL tạm.
