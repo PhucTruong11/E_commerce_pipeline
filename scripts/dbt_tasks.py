@@ -119,65 +119,34 @@ def check_lineage(manifest):
     model_nodes = {uid: node for uid, node in nodes.items() if node.get('resource_type') == 'model'}
     if set(model_nodes) != MODELS:
         raise PipelineError('Model inventory in manifest differs from expected Bronze/Silver/Gold layers')
-    if not (RAW_SOURCES <= set(sources)):
-        raise PipelineError('Missing raw sources in dbt manifest')
+    if set(sources) != RAW_SOURCES:
+        raise PipelineError('Unexpected raw source inventory')
 
-    parents = {}
+    # The inventory is fixed, so checking both directions of these exact edges
+    # also rejects cycles, stale child maps and mart bypasses.
+    fact = 'model.ecom.fct_order_lines'
+    parents = {
+        **BRONZE_EXPECTED_PARENTS,
+        **SILVER_STAGING_PARENTS,
+        **SILVER_INTERMEDIATE_PARENTS,
+        fact: set(SILVER_INTERMEDIATE_PARENTS),
+        **{uid: {fact} for uid in GOLD_MODELS - {fact}},
+    }
+    children = {uid: set() for uid in MODELS | RAW_SOURCES}
     for uid, node in model_nodes.items():
-        node_parents = set(node.get('depends_on', {}).get('nodes', []))
-        map_parents = set(parent_map.get(uid, []))
-        if node_parents != map_parents:
-            raise PipelineError(f'Manifest parent_map disagrees with depends_on: {uid}')
         layer = MODEL_LAYER[uid]
-        materialization = node.get('config', {}).get('materialized')
-        if node.get('schema') != layer or materialization != EXPECTED_MATERIALIZATION[layer]:
+        if (node.get('schema') != layer
+                or node.get('config', {}).get('materialized') != EXPECTED_MATERIALIZATION[layer]):
             raise PipelineError(f'Unexpected schema or materialization for {uid}')
-        parents[uid] = node_parents
-
-    for uid, expected_parents in BRONZE_EXPECTED_PARENTS.items():
-        if parents[uid] != expected_parents:
-            raise PipelineError(f'Bronze lineage violation: {uid}')
-
-    for uid, expected_parents in SILVER_STAGING_PARENTS.items():
-        if parents[uid] != expected_parents:
-            raise PipelineError(f'Silver staging lineage violation: {uid}')
-
-    for uid, expected_parents in SILVER_INTERMEDIATE_PARENTS.items():
-        if parents[uid] != expected_parents:
-            raise PipelineError(f'Silver intermediate lineage violation: {uid}')
-
-    allowed_gold_parents = SILVER_MODELS | GOLD_MODELS
-    for uid in GOLD_MODELS:
-        if not parents[uid] or not (parents[uid] <= allowed_gold_parents) or uid in parents[uid]:
-            raise PipelineError(f'Gold lineage violation: {uid}')
-
-    # Detect any cycle across model nodes via Kahn topological sort.
-    in_degree = {uid: len(parents[uid] & MODELS) for uid in MODELS}
-    downstream = {uid: set() for uid in MODELS}
-    for uid in MODELS:
-        for parent in parents[uid] & MODELS:
-            downstream[parent].add(uid)
-    queue = [uid for uid, degree in in_degree.items() if degree == 0]
-    visited = 0
-    while queue:
-        current = queue.pop()
-        visited += 1
-        for child in downstream[current]:
-            in_degree[child] -= 1
-            if in_degree[child] == 0:
-                queue.append(child)
-    if visited != len(MODELS):
-        raise PipelineError('Circular dependency detected in dbt model lineage')
-
-    # Verify every raw source feeds Bronze and every non-Gold model feeds a downstream model.
-    for source_uid in RAW_SOURCES:
-        source_children = {c for c in child_map.get(source_uid, []) if c.startswith('model.')}
-        if not source_children or not (source_children <= BRONZE_MODELS):
-            raise PipelineError(f'Raw source lineage violation: {source_uid}')
-    for uid in BRONZE_MODELS | SILVER_MODELS:
-        model_children = {c for c in child_map.get(uid, []) if c.startswith('model.')}
-        if not model_children:
-            raise PipelineError(f'Unreferenced upstream model in lineage: {uid}')
+        if (set(node.get('depends_on', {}).get('nodes', [])) != parents[uid]
+                or set(parent_map.get(uid, [])) != parents[uid]):
+            raise PipelineError(f'Unexpected dbt parents for {uid}')
+        for parent in parents[uid]:
+            children[parent].add(uid)
+    for uid, expected in children.items():
+        actual = {child for child in child_map.get(uid, []) if child.startswith('model.')}
+        if actual != expected:
+            raise PipelineError(f'Unexpected dbt children for {uid}')
 
     return {
         'status': 'verified',
@@ -194,7 +163,7 @@ def check_lineage(manifest):
                 'schema': model_nodes[uid]['schema'],
                 'materialization': model_nodes[uid]['config']['materialized'],
                 'upstream_parents': sorted(parents[uid]),
-                'downstream_children': sorted(c for c in child_map.get(uid, []) if c.startswith('model.')),
+                'downstream_children': sorted(children[uid]),
             }
             for uid in sorted(MODELS)
         },
