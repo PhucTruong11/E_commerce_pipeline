@@ -31,9 +31,16 @@ def create_raw(duck):
 
 
 def write_batch(duck, table, rows, extraction_id, extracted_at):
-    placeholders = ','.join('?' for _ in range(len(CONTRACTS[table][1])+3))
-    statement = f'INSERT INTO raw.{quoted(table)} VALUES ({placeholders})'
-    duck.executemany(statement, [tuple(row)+(extraction_id,extracted_at,f'e_commerce.{table}') for row in rows])
+    if not rows:
+        return
+    fields = columns(table)
+    if any(len(row) != len(fields) for row in rows):
+        raise PipelineError(f'Unexpected batch width: table={table}')
+    # One statement per cursor batch. Transposing complete rows keeps all lists aligned,
+    # including nullable columns. Explicit list types also handle all-NULL batches.
+    vectors = ', '.join(f'unnest(?::{kind}[])' for _, kind, _ in fields)
+    duck.execute(f'INSERT INTO raw.{quoted(table)} SELECT {vectors}, ?, ?, ?',
+                 [*zip(*rows), extraction_id, extracted_at, f'e_commerce.{table}'])
 
 
 def extract_tables(pg, write_batch):
