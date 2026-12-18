@@ -1,5 +1,5 @@
 -- Grain: row_id (one sales line). Preserves unknown dimension lookups, missing money, and extraction lineage.
--- Contains zero customer PII (no names, emails, birth dates, or income).
+-- Internal only: customer_id is linkable. Excludes names, emails, birth dates and income.
 select
     row_id,
     order_id,

@@ -5,7 +5,7 @@ models:
     description: >
       Sales-line fact table at grain row_id. Preserves all source sales lines, unknown dimension
       lookups, missing money values, exact DECIMAL precision, and extraction lineage. Excludes
-      customer PII.
+      names, emails, birth dates and income. Internal customer_id remains linkable.
     config:
       contract:
         enforced: true
@@ -56,7 +56,7 @@ models:
         data_tests: [not_null]
       - name: customer_id
         data_type: varchar
-        description: Source customer identifier (preserved even when orphan; no customer PII joined).
+        description: Source customer identifier (preserved even when orphan; restricted to private builds).
         data_tests: [not_null]
       - name: product_code
         data_type: varchar

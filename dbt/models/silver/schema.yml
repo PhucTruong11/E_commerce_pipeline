@@ -184,8 +184,8 @@ models:
     description: >-
       Enriched sales lines at row_id grain. Preserves all sales rows and source keys via
       LEFT JOINs to silver_products, silver_region, and silver_customer, adding non-PII product
-      and geography labels plus lookup-key unknown flags and missing-money flags. Excludes all
-      customer PII columns.
+      and geography labels plus lookup-key unknown flags and missing-money flags. Excludes names,
+      emails, birth dates and income. Internal customer_id remains linkable.
     data_tests:
       - snapshot_matches_receipt:
           arguments:
