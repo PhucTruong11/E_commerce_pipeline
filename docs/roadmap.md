@@ -5,9 +5,11 @@
 
 ---
 
+> **Cập nhật sau kiểm toán.** Đã đồng bộ tài liệu và sơ đồ ở T01, chưa merge. Xem [kiểm chứng bản tối ưu](docker.md#offline-dbt). Bảng dưới giữ ghi nhận tại thời điểm kiểm toán.
+
 ## 1. Kiểm toán các vấn đề còn tồn tại (Audit 2026-12-10)
 
-Pipeline đã hoàn thành và kiểm chứng sạch **C0–C4** (4 raw tables, 4 Bronze views, 5 Silver views, 5 Gold tables có enforced contracts & 0 PII, 136 dbt tests, `lineage.json`, independent raw→Gold DQ audit và 27 nhóm synthetic fixture). Tuy nhiên, đối chiếu trực tiếp repo cho thấy vẫn còn **5 nhóm vấn đề (10 điểm cụ thể)**:
+Pipeline đã hoàn thành và kiểm chứng sạch **C0–C4** (4 raw tables, 4 Bronze views, 5 Silver views, 5 Gold tables có enforced contracts, giữ customer_id nội bộ, 136 dbt tests, `lineage.json`, independent raw→Gold DQ audit và 27 nhóm synthetic fixture). Tuy nhiên, đối chiếu trực tiếp repo cho thấy vẫn còn **5 nhóm vấn đề (10 điểm cụ thể)**:
 
 | ID | Mức độ | Nhóm | Vấn đề thực tế trong repo | Tác động |
 | :--- | :---: | :--- | :--- | :--- |
