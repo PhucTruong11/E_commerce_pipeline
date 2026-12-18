@@ -1,10 +1,16 @@
 # Xóm E-Com · Commercial Analytics with dbt
 
-Dự án học **dbt và tư duy phân tích kinh doanh** từ dữ liệu bán hàng Xóm E-Com: làm rõ sales/profit, tìm nhóm cần điều tra về margin và đơn lỗ, phân tích discount/product mix, rồi mở rộng sang khách hàng.
+Dự án có hai mục tiêu học tập. **Tự xây một pipeline ELT** với Python, PostgreSQL, DuckDB, dbt và Docker, sau đó học điều phối bằng Airflow. **Dùng dữ liệu để hỗ trợ quyết định kinh doanh**, bắt đầu với câu hỏi nhóm nào có sales lớn nhưng biên lợi nhuận thấp và cần được xem xét trước.
+
+**Bắt đầu học** · [Lộ trình ELT 8 buổi và bài tự kiểm tra](docs/plans/raw-to-gold.md#learning-path) → [Thực hành B01 và ba câu hỏi mở rộng](docs/plans/business-questions.md#insight-lab). Trong buổi đầu, bạn có thể tính tay một ví dụ 3 dòng và đối chiếu với SQL mà chưa cần bật Docker.
 
 Mỗi đầu ra đi theo một chuỗi có thể kiểm chứng: **câu hỏi business → định nghĩa metric và grain → dbt models/tests → SQL và bằng chứng → insight, hành động đề xuất và cách kiểm chứng**.
 
-**Trạng thái 06/12/2026:** Docker/CSV → PostgreSQL → DuckDB raw và 4 dbt Bronze views đã có. Guarded `DbtBuild`/`DbtTest` đã kiểm trên bản sao snapshot 24/10 (100.889 dòng): **4 models success, 35 data tests pass**; 20 nhóm fixture ingestion/dbt đạt. Silver có 4 drafts đang disabled, chưa hoàn thiện; Gold, analyses, insight, publication, Streamlit và DAG chưa triển khai. Xem [evidence](docs/plans/raw-to-gold.md#evidence).
+**Đã nghiệm thu đến Gold trên Docker.** Cả snapshot 24/10 và bản trích lại từ PostgreSQL đều đạt 14 model, 136 test và đối soát nội dung nghiệp vụ của 5 bảng Gold. [Xem bằng chứng nghiệm thu](docs/plans/raw-to-gold.md#foundation-acceptance). Bước tiếp theo là B01–B04. Chưa phát hành dữ liệu cho Streamlit.
+
+[![Tổng quan từ bốn bảng nguồn đến quyết định kinh doanh](docs/diagrams/overview.png)](docs/diagrams/overview.svg)
+
+[Phóng to overview](docs/diagrams/overview.svg) · [Luồng công nghệ](docs/diagrams/tech-stack-flow.svg) · [Mô hình dữ liệu](docs/data-modeling.md)
 
 ## Những vấn đề kinh doanh cần làm rõ
 
@@ -21,9 +27,9 @@ Business roles trong plan là giả định học tập. Chưa có nghiên cứu
 
 ## Từ dữ liệu tới bằng chứng
 
-![Business questions, dbt models, tests và evidence; raw và Bronze views đã có; raw/Bronze tests đã có; Silver/Gold đang lên kế hoạch](docs/diagrams/data-flow.svg)
+[Sơ đồ câu hỏi kinh doanh](docs/diagrams/data-flow.svg) · [Sơ đồ grain và model](docs/diagrams/model-flow.svg)
 
-Luồng dữ liệu hiện tại: **CSV bootstrap → PostgreSQL source → Python consistent snapshot → DuckDB raw → dbt Bronze views**. Phần tiếp theo: **Silver + tests → Gold + tests → analyses/báo cáo**. dbt biến đổi dữ liệu trong DuckDB; PostgreSQL giữ nguồn, Docker đóng gói môi trường chạy.
+**4 CSV → PostgreSQL → DuckDB raw → Bronze → Silver → Gold.** Python đọc bốn bảng trong cùng một snapshot. dbt tạo các view và bảng trong DuckDB. Mỗi lần build dùng một bản sao riêng.
 
 Tests bảo vệ kết luận: đúng grain, không mất hoặc nhân dòng khi join, totals khớp xuyên lớp, unknown/null coverage được công bố. Một lần dbt debug thành công chưa chứng minh metric hoặc insight đúng.
 
@@ -33,12 +39,12 @@ Tests bảo vệ kết luận: đúng grain, không mất hoặc nhân dòng khi
 | --- | --- | --- |
 | `dbt/models/raw/` | Khai báo 4 bảng Python đã nạp; source docs/tests và lineage | Có source declarations + keys/required fields/snapshot tests |
 | `dbt/models/bronze/` | Explicit source projections, giữ grain/values/lineage bằng dbt views | 4 views + lineage; keys/exact rows/types/control totals tests đã đạt |
-| `dbt/models/silver/` | Staging, chuẩn hóa có quy tắc, LEFT JOIN, unknown flags và order grain | Có 4 drafts disabled, chưa hoàn thiện/build/đối soát |
-| `dbt/models/gold/` | Facts line/order, monthly/product marts; RFM/basket sau khi đủ điều kiện | Models đang plan |
+| `dbt/models/silver/` | Chuẩn hóa nhãn, giữ khóa và cờ thiếu dữ liệu khi LEFT JOIN | 4 staging view + 1 view ở cấp dòng bán hàng |
+| `dbt/models/gold/` | Fact và các bảng tổng hợp có hợp đồng schema | 1 fact cấp dòng + 4 mart về tháng, sản phẩm, chất lượng và metadata |
 | `dbt/analyses/` | SQL trả lời business questions và drill-down | Chưa có analyses; dbt build không tự thực thi chúng |
 | `analysis/reports/` | Phát hiện, evidence, tác động/quy mô, hành động đề xuất và giới hạn | Chưa có báo cáo |
 
-Raw/Bronze checkpoint đã đạt; mốc tiếp theo là [Silver staging/enrichment → Gold line facts/marts](docs/plans/raw-to-gold.md#silver). `fct_orders` chỉ sau order contract. B01/B02 có thể dùng facts + analyses; chỉ tạo mart riêng khi có nhu cầu dùng lại. Ưu tiên monthly/product trước RFM/basket.
+**Giới hạn khi đọc số liệu.** Trong snapshot gốc có 11 mã đơn gắn với nhiều khách hàng và 26 mã đơn gắn với nhiều vùng. Phân tích lỗ theo `row_id` trước. Chờ [quy tắc xác định đơn hàng](docs/plans/raw-to-gold.md#silver) để tính AOV và tỷ lệ đơn lỗ. Bản build nội bộ vẫn có `customer_id`.
 
 ![Grain và models dự kiến gắn với từng nhóm câu hỏi business](docs/diagrams/model-flow.svg)
 
@@ -55,7 +61,7 @@ Nguồn: [Xóm E-Com](https://dataset.xomdata.com/datasets/schema/e_commerce). B
 | region | 3.828 | Một region_code |
 | ecom_sales | 51.290 | Một row_id, không phải một order |
 
-Tổng 100.889 dòng, khoảng 8,76 MiB. Baseline có 2 dòng sales không khớp product và 2 không khớp region; các tập có thể chồng nhau. Source/raw giữ nguyên; Bronze cần bảo toàn chúng; Silver cần LEFT JOIN và báo unknown coverage.
+Tổng 100.889 dòng, khoảng 8,76 MiB. Có 2 dòng bán hàng không khớp sản phẩm và 2 dòng không khớp vùng. Một dòng thuộc cả hai nhóm. Silver giữ cả 3 dòng qua LEFT JOIN và Gold báo riêng số dòng không khớp.
 
 Trước khi diễn giải tài chính phải chốt **sales trước/sau discount, cost scope của profit và currency**. Trước AOV/đơn lỗ/RFM/basket phải xác nhận order key và product identity. Không suy ra CAC/ROAS, conversion funnel, returns, stock-out hoặc nguyên nhân churn từ bốn bảng hiện có.
 
@@ -63,21 +69,21 @@ Quy tắc metric/grain chi tiết nằm trong [data modeling](docs/data-modeling
 
 ## Nền kỹ thuật đã có
 
-![Kiến trúc PostgreSQL, Python, DuckDB, dbt, Docker và shared Airflow; phân biệt phần đã chạy với phần dự kiến](docs/diagrams/architecture.svg)
+[![Luồng Docker, PostgreSQL, Python, DuckDB, dbt và cách kiểm tra trước khi đổi bản build](docs/diagrams/tech-stack-flow.png)](docs/diagrams/tech-stack-flow.svg)
 
-Sơ đồ thể hiện Docker runtime chứa Python/DuckDB/dbt; PostgreSQL và Airflow thuộc platform dùng chung. **Luồng đã chạy tới 4 Bronze views và 35 dbt data tests**; Silver/Gold, publication và DAG là bước tiếp theo. Sơ đồ thể hiện topology; bảng trạng thái và evidence ghi tiến độ mới nhất. [Ảnh PNG](docs/diagrams/architecture.png) · [SVG có thể chỉnh sửa](docs/diagrams/architecture.svg) · [Nguồn logo](docs/diagrams/tech-logos.json).
+[Phóng to sơ đồ công nghệ](docs/diagrams/tech-stack-flow.svg) · [Kiến trúc chi tiết](docs/architecture.md) · [Nguồn logo](docs/diagrams/tech-logos.json). Airflow và PostgreSQL dùng chung platform. DAG của dự án, bản phát hành Gold và Streamlit nằm trong [roadmap](docs/roadmap.md).
 
 - **PostgreSQL + Python:** bootstrap 4 CSV và ledger trong transaction; retry baseline trả skipped; extractor đọc một snapshot nhất quán qua reader riêng.
-- **DuckDB + Docker:** candidate/file/volumes riêng, precision và lineage; đối soát hash/counts/nulls/totals, mở lại read-only. Image đã build lại và 12 synthetic integration checks đã đạt ngày 24/10/2026.
-- **Build/test đã có:** `DbtBuild`/`DbtTest` chọn explicit extraction ID, kiểm receipt/raw, copy private, giữ lock/resource caps, kiểm expected test execution và không đổi raw/last-good build khi lỗi. **Bước sau:** Silver/Gold và Gold-only publication trước serving liên tục. DAG Airflow, CDC và dashboard là backlog sau các mốc phân tích đầu.
+- **DuckDB + Docker** ghi tối đa 1.000 dòng mỗi lô, kiểm SHA-256 theo khóa và mở lại file ở chế độ chỉ đọc. 27 nhóm test tích hợp đạt trên PostgreSQL tạm.
+- **Build và test** dùng `extraction_id` cụ thể. Runner kiểm tra hash của raw, lần chạy dbt, lineage, từng dòng fact và từng nhóm tháng, thị trường, phân khúc hoặc sản phẩm. Chỉ `DbtBuild` thành công mới đổi con trỏ đến bản build nội bộ.
 
-Các kiểm tra ingestion là evidence kỹ thuật, chưa phải business findings. Kiến trúc hiện tại phục vụ mục tiêu học tách source/analytics, chưa có benchmark chứng minh vượt trội về hiệu năng. Không thêm service vào chặng phân tích chỉ để tăng số công cụ.
+[Benchmark trong Docker](docs/docker.md#offline-dbt) đo riêng bước ghi DuckDB. Các kiểm tra kỹ thuật xác nhận dữ liệu phục vụ phân tích, chưa chứng minh giả thuyết kinh doanh.
 
 ## Bắt đầu và tài liệu
 
 Hai plan chính: **business questions** để chọn trọng tâm, **raw → Gold** để thực hành theo contracts và tests. Records bootstrap/extract/Bronze review đã được gộp trong plan kỹ thuật.
 
-Ngày 29/10 đã [đối chiếu code VN_commerce](docs/plans/raw-to-gold.md#comparison): ưu tiên dbt tests/fixtures, quality/metadata marts, Gold contracts và guarded refresh/publish; giữ source typed, grain sales line và Bronze views. Tests raw/Bronze và guarded build/test đã triển khai ngày 06/12; Silver/Gold, CI và publish vẫn theo plan.
+Repo dùng DE Foundation ở chế độ `link` cho Codex và Gemini. Nếu dùng những hướng dẫn này, đặt checkout `DE_Foundation` cạnh repo. Docker và dbt chạy độc lập với toolkit. Xem [kiểm thử cô lập](docs/docker.md#offline-dbt) và [đối chiếu với VN_commerce](docs/plans/raw-to-gold.md#comparison).
 
 | Mục tiêu | Đọc |
 | --- | --- |
