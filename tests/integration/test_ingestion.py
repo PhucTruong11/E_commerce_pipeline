@@ -224,8 +224,10 @@ def dbt_checks(snapshot):
 
     empty_run = Path('/tmp/empty-dbt-results')
     (empty_run / 'target').mkdir(parents=True)
-    shutil.copyfile(Path(built['artifacts']) / 'target/manifest.json', empty_run / 'target/manifest.json')
-    (empty_run / 'target/run_results.json').write_text('{"results": []}')
+    shutil.copyfile(Path(tested['artifacts']) / 'target/manifest.json', empty_run / 'target/manifest.json')
+    empty_output = json.loads((Path(tested['artifacts']) / 'target/run_results.json').read_text())
+    empty_output['results'] = []
+    (empty_run / 'target/run_results.json').write_text(json.dumps(empty_output))
     try:
         dbt_tasks.check_results(empty_run, 'test')
     except PipelineError:

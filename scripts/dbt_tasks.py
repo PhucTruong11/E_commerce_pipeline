@@ -170,24 +170,43 @@ def check_lineage(manifest):
     }
 
 
-def check_results(artifact, command):
-    manifest = read_json(artifact / 'target/manifest.json')['nodes']
+def check_results(artifact, command, manifest=None):
+    if manifest is None:
+        manifest = read_json(artifact / 'target/manifest.json')
+    output = read_json(artifact / 'target/run_results.json')
+    meta = manifest.get('metadata', {})
+    result_meta = output.get('metadata', {})
+    for key in ('invocation_id', 'dbt_version'):
+        value = meta.get(key)
+        if not isinstance(value, str) or not value.strip() or value != result_meta.get(key):
+            raise PipelineError(f'Missing or mismatched dbt {key}')
+    if command not in ('build', 'test') or output.get('args', {}).get('which') != command:
+        raise PipelineError('Unexpected dbt command in run results')
+
+    nodes = manifest['nodes']
     allowed = MODELS | RAW_SOURCES
-    all_tests = {identity for identity, node in manifest.items() if node['resource_type'] == 'test'}
-    tests = {identity for identity, node in manifest.items()
-             if node['resource_type'] == 'test' and node['depends_on']['nodes']
-             and set(node['depends_on']['nodes']) <= allowed}
-    if all_tests != tests:
-        raise PipelineError('Unexpected or unattached dbt test nodes outside defined layers')
-    results = read_json(artifact / 'target/run_results.json')['results']
-    expected = tests | (MODELS if command == 'build' else set())
+    tests = set()
+    for uid, node in nodes.items():
+        kind = node['resource_type']
+        if node.get('unique_id') != uid or not uid.startswith(kind + '.'):
+            raise PipelineError('Invalid dbt node identity')
+        if kind == 'test':
+            dependencies = set(node['depends_on']['nodes'])
+            if not dependencies or not dependencies <= allowed:
+                raise PipelineError('Unexpected or unattached dbt test')
+            tests.add(uid)
+    expected = {uid: 'pass' for uid in tests}
+    if command == 'build':
+        expected.update(dict.fromkeys(MODELS, 'success'))
+    results = output['results']
     if (not tests or len(results) != len(expected)
-            or {item['unique_id'] for item in results} != expected
-            or any(item['status'] not in {'success', 'pass'} for item in results)):
+            or {item['unique_id']: item['status'] for item in results} != expected):
         raise PipelineError('Incomplete or failing raw/Bronze/Silver/Gold model/test results')
     layer_models = ({layer: len(items) for layer, items in LAYER_MODELS.items()}
                     if command == 'build' else {layer: 0 for layer in LAYER_MODELS})
     return {
+        'dbt_invocation_id': meta['invocation_id'],
+        'dbt_version': meta['dbt_version'],
         'models': len(MODELS) if command == 'build' else 0,
         'layer_models': layer_models,
         'tests': len(tests),
@@ -578,8 +597,10 @@ def run_dbt(command, extraction_id):
                     env=env, stdout=output, stderr=subprocess.STDOUT, timeout=300, check=False)
             if result.returncode:
                 raise PipelineError(f'dbt {command} failed; inspect private artifacts: {artifact}')
-            report.update(check_results(artifact, command))
-            lineage = check_lineage(read_json(artifact / 'target/manifest.json'))
+            manifest = read_json(artifact / 'target/manifest.json')
+            report.update(check_results(artifact, command, manifest))
+            lineage = check_lineage(manifest)
+            lineage['dbt_invocation_id'] = report['dbt_invocation_id']
             lineage_path = artifact / 'lineage.json'
             lineage_path.write_text(json_text(lineage) + '\n')
             check_snapshot(candidate, receipt)
