@@ -60,9 +60,16 @@ SELECT_TARGETS = [
 ]
 
 
+def _unique_keys(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise PipelineError('Duplicate key in project receipt/artifact')
+    return result
+
+
 def read_json(path):
     try:
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=_unique_keys)
     except (OSError, ValueError):
         raise PipelineError('Missing or invalid project receipt/artifact') from None
 
