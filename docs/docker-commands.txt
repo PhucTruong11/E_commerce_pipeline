@@ -58,7 +58,7 @@ Set-Location $ecomRoot
 # Không copy snapshot mới đè bản DataGrip đang mở hoặc Gold serving release.
 .\scripts\Invoke-Dev.ps1 -Action Extract -Role reader -PlatformDir $ecomPlatformDir
 
-# 6A. DBT BUILD/TEST RAW + BRONZE — sau khi có validated_raw receipt
+# 6A. DBT BUILD/TEST RAW → BRONZE → SILVER → GOLD
 # Build ở mục 4 là Docker image; DbtBuild ở đây là dbt models + tests.
 # Chọn extraction ID của mình; ví dụ bên dưới là snapshot 24/10 trên máy maintainer.
 $extractionId = '28f756d06b334dfca12f078774f00db9'
@@ -68,7 +68,7 @@ $extractionId = '28f756d06b334dfca12f078774f00db9'
 # DbtTest test bản sao build tốt cùng snapshot/code. Sửa code: Build image rồi DbtBuild.
 # Receipts/logs/manifest/results: /state/artifacts/dbt-build/<run_id>/ hoặc dbt-test/<run_id>/.
 # Private last-good pointer: /state/artifacts/dbt-build/<extraction_id>.json; không phải Gold serving.
-# Silver/Gold đang disabled; lệnh này chỉ hỗ trợ raw/Bronze, chưa có full refresh/publish.
+# Kiểm manifest, kết quả cùng lần chạy, lineage và đối soát từng nhóm Gold.
 
 # 7. TEST INGESTION BẰNG FIXTURE — tùy chọn khi sửa loader/guards
 # Cần Python host 3.10+ (stdlib) + Docker; 20 nhóm ingestion/dbt checks, synthetic data.
@@ -112,9 +112,9 @@ Set-Location $ecomRoot
 # Receipt: /state/artifacts/extract/<extraction_id>/receipt.json (Docker).
 # Đã kiểm 4 Bronze views trên extraction 28f756d06b334dfca12f078774f00db9 ngày 24/10.
 # .local/datagrip/ecom_analytics.duckdb vẫn là inspection copy layout Bronze cũ.
-# Đã có DbtBuild/DbtTest raw/Bronze: snapshot thật đạt 4 models + 35 tests ngày 06/12.
+# Snapshot trích lại đã nghiệm thu: cf0d6f20bfa24421a7764f9a49ce0a67 (14 model, 136 test).
 # Không gọi trực tiếp dbt ngoài lock/budget; entrypoint runtime là Python CLI.
-# Silver/Gold, serving release, Streamlit và DAG ecom chưa triển khai.
+# Chưa có release cho serving, Streamlit hoặc DAG ecom.
 # Không thêm service postgres/DuckDB/MinIO riêng hoặc cài môi trường lên host.
 
 # 12. MỞ TÀI LIỆU / NOTEPAD — đường dẫn không chứa secrets

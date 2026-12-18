@@ -2,9 +2,53 @@
 
 > Cập nhật 07/12/2026 sau checkpoint Silver/Gold (C2–C4). Đây là một trong **hai plan chính thức**: file này trả lời “phân tích để hỗ trợ quyết định gì?”, [raw-to-gold.md](raw-to-gold.md) trả lời “xây, clean và kiểm chứng dữ liệu thế nào?”. Tests kỹ thuật không thay cho insight kinh doanh.
 
-**Hiện trạng:** 4 CSV đã bootstrap vào PostgreSQL, extract vào DuckDB raw (`28f756d06b334dfca12f078774f00db9`, snapshot 24/10) và đã build/kiểm chứng đầy đủ **14 dbt models** (4 Bronze views, 5 Silver views, 5 Gold tables có enforced contracts & 0 PII) cùng **136 dbt tests**, lineage `raw → Gold`, independent DQ audit và 27 nhóm fixture. Profiling xác nhận **11 `order_id` (35 dòng) có >1 `customer_id`** và **26 `order_id` (95 dòng) có >1 `region_code`**, nên `fct_orders` tạm hoãn theo order gate và các bộ đếm xung đột được công bố trong `gold.mart_data_quality`. SQL analyses (C5), báo cáo insight, Gold-only publication và Streamlit (C6) là các mốc tiếp theo. Không lấy row counts/loader receipts làm phát hiện thương mại.
+**Hiện trạng:** 4 CSV đã bootstrap vào PostgreSQL, extract vào DuckDB raw (`28f756d06b334dfca12f078774f00db9`, snapshot 24/10) và đã build/kiểm chứng đầy đủ **14 dbt models** (4 Bronze views, 5 Silver views, 5 Gold tables có enforced contracts, giữ customer_id nội bộ) cùng **136 dbt tests**, lineage `raw → Gold`, independent DQ audit và 27 nhóm fixture. Profiling xác nhận **11 `order_id` (35 dòng) có >1 `customer_id`** và **26 `order_id` (95 dòng) có >1 `region_code`**, nên `fct_orders` tạm hoãn theo order gate và các bộ đếm xung đột được công bố trong `gold.mart_data_quality`. SQL analyses (C5), báo cáo insight, Gold-only publication và Streamlit (C6) là các mốc tiếp theo. Không lấy row counts/loader receipts làm phát hiện thương mại.
 
 **Cách dùng khi làm:** chọn một B-ID → ghi metric/grain/population/kỳ và điều kiện còn mở → chọn model/tests cần thiết trong raw-to-gold → viết SQL → review evidence và kết luận. P1 làm B01–B04; P2 B05–B06 sau khi đủ điều kiện.
+
+<a id="insight-lab"></a>
+## Bài thực hành · Từ ba dòng bán hàng đến một đề xuất kinh doanh
+
+Đây là bài xuyên suốt [lộ trình học ELT](raw-to-gold.md#learning-path). Buổi 1 dùng số giả lập để kiểm công thức. Buổi 7 thay bằng dữ liệu Gold đã kiểm chứng. **B01 cần giúp người phụ trách kinh doanh chọn một phân khúc để rà soát biên lợi nhuận trước kỳ lập kế hoạch tiếp theo.**
+
+### Buổi 1 · Tự tính trước khi xem đáp án
+
+Giả sử ba dòng dưới đây cùng tháng, cùng thị trường, cùng đơn vị tiền và đã đủ thông tin. Thử đếm dòng, đếm mã đơn, tính tổng sales, profit và margin từng phân khúc. Nếu chỉ nhìn sales thì nhóm nào có vẻ tốt hơn? Nếu xét cả margin thì bạn muốn điều tra điều gì?
+
+| row_id | order_id | segment | sales | profit |
+| --- | --- | --- | ---: | ---: |
+| 1 | A | Retail | 900 | 90 |
+| 2 | A | Retail | 100 | -50 |
+| 3 | B | Business | 500 | 75 |
+
+<details>
+<summary>Đáp án và cách phát hiện hai lỗi thường gặp</summary>
+
+Retail có 2 dòng thuộc cùng mã A, sales 1.000, profit 40 và margin 4%. Lấy trung bình hai tỷ lệ 10% và −50% sẽ ra −20%, làm đảo dấu kết quả. Dòng thứ hai lỗ nhưng tổng profit của A vẫn dương. Business có 1 dòng, sales 500, profit 75 và margin 15%.
+
+Retail có sales gấp đôi Business nhưng margin thấp hơn 11 điểm phần trăm. Với mẫu này nên kiểm tra dòng lỗ và cơ cấu sản phẩm của Retail. Ba dòng chưa đủ để đề xuất giảm chiết khấu. Các con số trên chỉ là đáp án bài tập.
+
+</details>
+
+### Buổi 7 · Kiểm chứng B01 trên Gold
+
+1. **Chốt phạm vi trước khi xếp hạng.** Chọn một thị trường, kỳ đủ dữ liệu và đơn vị tiền có thể so sánh. Ghi `_extraction_id`, kỳ theo `order_date`, ý nghĩa sales/profit, ngưỡng số dòng tối thiểu và cách xử lý nhóm chưa xác định. Nếu chưa xác nhận được đơn vị, chỉ báo giá trị theo nguồn và nêu rõ giới hạn so sánh.
+2. **Đặt tiêu chí điều tra.** Ví dụ thực hành với ít nhất hai phân khúc đủ điều kiện, chọn nhóm có sales lớn nhất trong các nhóm có margin dưới margin chung cùng phạm vi. Ghi tiêu chí trước khi xem kết quả. Báo đồng hạng hoặc không có ứng viên nếu cần. Đây là quy tắc ưu tiên cho bài học, chưa phải mục tiêu kinh doanh.
+3. **Tự viết hai truy vấn độc lập.** Từ [fact dòng bán](../../dbt/models/gold/fct_order_lines.sql), tính số dòng, sales, profit và margin theo phân khúc. Từ [mart tháng](../../dbt/models/gold/mart_monthly_performance.sql), cộng lại `line_count`, sales, profit và tính lại margin cho cùng phạm vi. Dùng `SUM(profit) / NULLIF(SUM(sales), 0)` khi tiền đầy đủ. Ghi số dòng thiếu tiền, giữ nhóm unknown trong đối soát và dừng xếp hạng nếu thiếu dữ liệu làm sai so sánh.
+4. **Tìm điều có thể đảo kết luận.** Đối soát từng nhóm và tổng, rồi tách theo category hoặc tháng. Chênh lệch margin còn tồn tại giữa các nhóm có cơ cấu sản phẩm tương tự không? Nếu thay kỳ hoặc loại một sản phẩm lớn làm đảo thứ hạng, báo rõ độ nhạy đó.
+5. **Viết một trang cho người ra quyết định.** Nêu kết quả có số liệu và mốc so sánh, quy mô phần dữ liệu bị thiếu, một cách giải thích khác, hành động kiểm tra tiếp và chỉ số theo dõi. Đính kèm SQL, mã snapshot/build và bảng đối soát tổng hợp. Tránh đưa thông tin định danh khách hàng vào báo cáo.
+
+**Mẫu tự điền** · Trong [kỳ, thị trường], [phân khúc] chiếm [x%] sales và có margin [y%], thấp hơn [z điểm phần trăm] so với [mốc]. Khi tách theo [nhóm sản phẩm], [kết quả]. Đề nghị [người phụ trách] kiểm tra [giả thuyết] bằng [hành động] và theo dõi [KPI] trong [kỳ]. Kết luận có thể thay đổi nếu [giới hạn].
+
+### Mở rộng sau B01
+
+| Bài | Quyết định cần hỗ trợ | Sản phẩm tự làm và điều kiện đạt |
+| --- | --- | --- |
+| B02 · Discount | Nhóm chiết khấu nào cần rà soát? | Bảng theo mức discount trong cùng category, segment và kỳ, kèm cỡ mẫu, margin và tỷ lệ **dòng** lỗ. Xác nhận thang đo trước khi chia nhóm. Chỉ kết luận về mối liên hệ. |
+| B03 · Product mix | Kết quả phụ thuộc vào sản phẩm nào? | Xếp hạng theo `product_code`, tính tỷ trọng sales tích lũy và đóng góp profit. Đối soát phần còn lại và unknown. Không gộp mã chỉ vì trùng tên. |
+| B04 · Xu hướng | Tháng nào cần điều tra và nhóm nào đóng góp nhiều nhất vào biến động? | Lập lịch tháng đầy đủ, so đúng tháng cùng kỳ. Thử bỏ một tháng trên dữ liệu giả. YoY phải để trống khi thiếu kỳ gốc hoặc mẫu số bằng 0. |
+
+**Tự nghiệm thu** khi người khác có thể chạy lại SQL, giải thích đơn vị phân tích, kiểm tra chênh lệch và biết dữ liệu nào còn thiếu để ra quyết định. AOV, tỷ lệ đơn lỗ, RFM và giỏ hàng chờ xử lý xung đột `order_id`. Một kết luận có căn cứ về giới hạn dữ liệu cũng là đầu ra hợp lệ.
 
 ## 1. Mục tiêu
 
@@ -127,8 +171,8 @@ Ví dụ **câu hỏi**, không phải kết quả: “Trong cùng category/segm
 
 ## 9. Phạm vi và thứ tự ưu tiên
 
-1. Raw/Bronze checkpoint đã đạt; tiếp theo hoàn thiện bốn Silver staging models/tests và enrichment grain line. Xác minh các open definitions ở mục 2 trong lúc profiling; chỉ block metric phụ thuộc định nghĩa còn mở.
-2. Xây fct_order_lines rồi monthly/product + quality/metadata marts theo [plan Silver/Gold](raw-to-gold.md#silver). B01/B02 bắt đầu bằng dòng lỗ/discount ở grain line; order_count/AOV/đơn lỗ chỉ sau order contract. Các bước này vẫn là plan, chưa có insight đã chạy.
+1. Đối chiếu các định nghĩa còn mở ở mục 2 với dữ liệu đã kiểm đến Gold. Chỉ tạm hoãn chỉ số phụ thuộc định nghĩa chưa chốt.
+2. Dùng `fct_order_lines` và các mart đã có cho B01–B04. Phân tích dòng lỗ và discount theo dòng trước. AOV và tỷ lệ đơn lỗ chờ quy tắc xác định khóa đơn.
 3. Viết báo cáo evidence; sau đó Streamlit đọc Gold release đã kiểm. Airflow/CDC mở rộng theo nhu cầu học sau P1.
 4. B05/B06 khi đủ observation window, product/order identity, scoring và support rules.
 

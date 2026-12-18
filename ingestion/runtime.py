@@ -2,7 +2,6 @@
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -42,6 +41,9 @@ def guard_pg_identity(conn, expected_user):
 
 @contextmanager
 def build_lock():
+    # Only the Linux runtime acquires the volume lock. Offline checks need no writer.
+    import fcntl
+
     root = Path(os.environ.get('BUILD_DIR', '/state/build')).resolve()
     if root != Path('/state/build'):
         raise PipelineError('BUILD_DIR must point to the project build volume')
@@ -58,7 +60,11 @@ def build_lock():
 
 def json_value(value):
     if isinstance(value, Decimal):
-        return '0' if value == 0 else format(value.normalize(), 'f')
+        # normalize() can round large DECIMAL(38,2) totals under the default context.
+        if not value:
+            return '0'
+        number = format(value, 'f')
+        return number.rstrip('0').rstrip('.') if '.' in number else number
     if isinstance(value, (date, datetime)):
         return value.isoformat()
     raise TypeError('Unsupported report value type')

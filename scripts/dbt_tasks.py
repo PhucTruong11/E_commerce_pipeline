@@ -60,9 +60,16 @@ SELECT_TARGETS = [
 ]
 
 
+def _unique_keys(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise PipelineError('Duplicate key in project receipt/artifact')
+    return result
+
+
 def read_json(path):
     try:
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=_unique_keys)
     except (OSError, ValueError):
         raise PipelineError('Missing or invalid project receipt/artifact') from None
 
@@ -112,65 +119,34 @@ def check_lineage(manifest):
     model_nodes = {uid: node for uid, node in nodes.items() if node.get('resource_type') == 'model'}
     if set(model_nodes) != MODELS:
         raise PipelineError('Model inventory in manifest differs from expected Bronze/Silver/Gold layers')
-    if not (RAW_SOURCES <= set(sources)):
-        raise PipelineError('Missing raw sources in dbt manifest')
+    if set(sources) != RAW_SOURCES:
+        raise PipelineError('Unexpected raw source inventory')
 
-    parents = {}
+    # The inventory is fixed, so checking both directions of these exact edges
+    # also rejects cycles, stale child maps and mart bypasses.
+    fact = 'model.ecom.fct_order_lines'
+    parents = {
+        **BRONZE_EXPECTED_PARENTS,
+        **SILVER_STAGING_PARENTS,
+        **SILVER_INTERMEDIATE_PARENTS,
+        fact: set(SILVER_INTERMEDIATE_PARENTS),
+        **{uid: {fact} for uid in GOLD_MODELS - {fact}},
+    }
+    children = {uid: set() for uid in MODELS | RAW_SOURCES}
     for uid, node in model_nodes.items():
-        node_parents = set(node.get('depends_on', {}).get('nodes', []))
-        map_parents = set(parent_map.get(uid, []))
-        if node_parents != map_parents:
-            raise PipelineError(f'Manifest parent_map disagrees with depends_on: {uid}')
         layer = MODEL_LAYER[uid]
-        materialization = node.get('config', {}).get('materialized')
-        if node.get('schema') != layer or materialization != EXPECTED_MATERIALIZATION[layer]:
+        if (node.get('schema') != layer
+                or node.get('config', {}).get('materialized') != EXPECTED_MATERIALIZATION[layer]):
             raise PipelineError(f'Unexpected schema or materialization for {uid}')
-        parents[uid] = node_parents
-
-    for uid, expected_parents in BRONZE_EXPECTED_PARENTS.items():
-        if parents[uid] != expected_parents:
-            raise PipelineError(f'Bronze lineage violation: {uid}')
-
-    for uid, expected_parents in SILVER_STAGING_PARENTS.items():
-        if parents[uid] != expected_parents:
-            raise PipelineError(f'Silver staging lineage violation: {uid}')
-
-    for uid, expected_parents in SILVER_INTERMEDIATE_PARENTS.items():
-        if parents[uid] != expected_parents:
-            raise PipelineError(f'Silver intermediate lineage violation: {uid}')
-
-    allowed_gold_parents = SILVER_MODELS | GOLD_MODELS
-    for uid in GOLD_MODELS:
-        if not parents[uid] or not (parents[uid] <= allowed_gold_parents) or uid in parents[uid]:
-            raise PipelineError(f'Gold lineage violation: {uid}')
-
-    # Detect any cycle across model nodes via Kahn topological sort.
-    in_degree = {uid: len(parents[uid] & MODELS) for uid in MODELS}
-    downstream = {uid: set() for uid in MODELS}
-    for uid in MODELS:
-        for parent in parents[uid] & MODELS:
-            downstream[parent].add(uid)
-    queue = [uid for uid, degree in in_degree.items() if degree == 0]
-    visited = 0
-    while queue:
-        current = queue.pop()
-        visited += 1
-        for child in downstream[current]:
-            in_degree[child] -= 1
-            if in_degree[child] == 0:
-                queue.append(child)
-    if visited != len(MODELS):
-        raise PipelineError('Circular dependency detected in dbt model lineage')
-
-    # Verify every raw source feeds Bronze and every non-Gold model feeds a downstream model.
-    for source_uid in RAW_SOURCES:
-        source_children = {c for c in child_map.get(source_uid, []) if c.startswith('model.')}
-        if not source_children or not (source_children <= BRONZE_MODELS):
-            raise PipelineError(f'Raw source lineage violation: {source_uid}')
-    for uid in BRONZE_MODELS | SILVER_MODELS:
-        model_children = {c for c in child_map.get(uid, []) if c.startswith('model.')}
-        if not model_children:
-            raise PipelineError(f'Unreferenced upstream model in lineage: {uid}')
+        if (set(node.get('depends_on', {}).get('nodes', [])) != parents[uid]
+                or set(parent_map.get(uid, [])) != parents[uid]):
+            raise PipelineError(f'Unexpected dbt parents for {uid}')
+        for parent in parents[uid]:
+            children[parent].add(uid)
+    for uid, expected in children.items():
+        actual = {child for child in child_map.get(uid, []) if child.startswith('model.')}
+        if actual != expected:
+            raise PipelineError(f'Unexpected dbt children for {uid}')
 
     return {
         'status': 'verified',
@@ -187,31 +163,50 @@ def check_lineage(manifest):
                 'schema': model_nodes[uid]['schema'],
                 'materialization': model_nodes[uid]['config']['materialized'],
                 'upstream_parents': sorted(parents[uid]),
-                'downstream_children': sorted(c for c in child_map.get(uid, []) if c.startswith('model.')),
+                'downstream_children': sorted(children[uid]),
             }
             for uid in sorted(MODELS)
         },
     }
 
 
-def check_results(artifact, command):
-    manifest = read_json(artifact / 'target/manifest.json')['nodes']
+def check_results(artifact, command, manifest=None):
+    if manifest is None:
+        manifest = read_json(artifact / 'target/manifest.json')
+    output = read_json(artifact / 'target/run_results.json')
+    meta = manifest.get('metadata', {})
+    result_meta = output.get('metadata', {})
+    for key in ('invocation_id', 'dbt_version'):
+        value = meta.get(key)
+        if not isinstance(value, str) or not value.strip() or value != result_meta.get(key):
+            raise PipelineError(f'Missing or mismatched dbt {key}')
+    if command not in ('build', 'test') or output.get('args', {}).get('which') != command:
+        raise PipelineError('Unexpected dbt command in run results')
+
+    nodes = manifest['nodes']
     allowed = MODELS | RAW_SOURCES
-    all_tests = {identity for identity, node in manifest.items() if node['resource_type'] == 'test'}
-    tests = {identity for identity, node in manifest.items()
-             if node['resource_type'] == 'test' and node['depends_on']['nodes']
-             and set(node['depends_on']['nodes']) <= allowed}
-    if all_tests != tests:
-        raise PipelineError('Unexpected or unattached dbt test nodes outside defined layers')
-    results = read_json(artifact / 'target/run_results.json')['results']
-    expected = tests | (MODELS if command == 'build' else set())
+    tests = set()
+    for uid, node in nodes.items():
+        kind = node['resource_type']
+        if node.get('unique_id') != uid or not uid.startswith(kind + '.'):
+            raise PipelineError('Invalid dbt node identity')
+        if kind == 'test':
+            dependencies = set(node['depends_on']['nodes'])
+            if not dependencies or not dependencies <= allowed:
+                raise PipelineError('Unexpected or unattached dbt test')
+            tests.add(uid)
+    expected = {uid: 'pass' for uid in tests}
+    if command == 'build':
+        expected.update(dict.fromkeys(MODELS, 'success'))
+    results = output['results']
     if (not tests or len(results) != len(expected)
-            or {item['unique_id'] for item in results} != expected
-            or any(item['status'] not in {'success', 'pass'} for item in results)):
+            or {item['unique_id']: item['status'] for item in results} != expected):
         raise PipelineError('Incomplete or failing raw/Bronze/Silver/Gold model/test results')
     layer_models = ({layer: len(items) for layer, items in LAYER_MODELS.items()}
                     if command == 'build' else {layer: 0 for layer in LAYER_MODELS})
     return {
+        'dbt_invocation_id': meta['invocation_id'],
+        'dbt_version': meta['dbt_version'],
         'models': len(MODELS) if command == 'build' else 0,
         'layer_models': layer_models,
         'tests': len(tests),
@@ -224,6 +219,70 @@ def _to_int(value):
 
 def _to_decimal(value):
     return None if value is None else Decimal(str(value))
+
+
+def check_commercial_grain(conn):
+    """Verify attribution independently of dbt macros, including NULL groups and orphan keys."""
+    # Compare both directions with multiplicity. Return counts only, never customer data.
+    expected_lines = """
+        SELECT s.row_id, s.order_id, s.order_date, s.customer_id, s.product_code, s.region_code,
+               nullif(trim(s.segment), '') AS segment, nullif(trim(r.country), '') AS country,
+               nullif(trim(r.market), '') AS market, nullif(trim(p.product), '') AS product_name,
+               nullif(trim(p.category), '') AS category, nullif(trim(p.subcategory), '') AS subcategory,
+               s.quantity, s.sales, s.discount, s.profit,
+               c.customer_id IS NULL, p.product_code IS NULL, r.region_code IS NULL,
+               s.sales IS NULL, s.profit IS NULL, s._extraction_id, s._extracted_at, s._source_table
+        FROM raw.ecom_sales s
+        LEFT JOIN raw.customer c USING (customer_id)
+        LEFT JOIN raw.product p USING (product_code)
+        LEFT JOIN raw.region r USING (region_code)
+    """
+    fact = 'gold.fct_order_lines'
+    compare_rows(conn, fact, expected_lines, """
+        SELECT row_id, order_id, order_date, customer_id, product_code, region_code,
+               segment, country, market, product_name, category, subcategory,
+               quantity, sales, discount, profit,
+               is_unknown_customer, is_unknown_product, is_unknown_region,
+               is_missing_sales, is_missing_profit, _extraction_id, _extracted_at, _source_table
+        FROM gold.fct_order_lines
+    """)
+
+    # The fact has just been checked against raw at row_id. Rebuild each roll-up
+    # at its business keys; grand totals alone cannot detect swapped labels.
+    for mart, dimensions in (
+        ('gold.mart_monthly_performance', 'market, segment'),
+        ('gold.mart_product_performance', 'product_code, product_name, category, subcategory'),
+    ):
+        compare_rows(conn, mart, f"""
+            SELECT date_trunc('month', order_date)::DATE, {dimensions},
+                   count(*), sum(quantity), sum(sales), sum(profit),
+                   count(*) FILTER (WHERE sales IS NULL), count(*) FILTER (WHERE profit IS NULL),
+                   min(_extraction_id), max(_extracted_at)
+            FROM gold.fct_order_lines
+            GROUP BY ALL
+        """, f"""
+            SELECT month, {dimensions}, line_count, quantity, sales, profit,
+                   missing_sales_lines, missing_profit_lines, _extraction_id, _extracted_at
+            FROM {mart}
+        """)
+        bad = conn.execute(f"""
+            SELECT count(*) FROM {mart}
+            WHERE profit_margin IS DISTINCT FROM
+                CASE WHEN missing_sales_lines = 0 AND missing_profit_lines = 0
+                     THEN profit / nullif(sales, 0) END
+        """).fetchone()[0]
+        if bad:
+            raise PipelineError(f'Gold margin mismatch: {mart}')
+
+
+def compare_rows(conn, name, expected, actual):
+    missing, extra = conn.execute(f"""
+        WITH expected AS ({expected}), actual AS ({actual})
+        SELECT (SELECT count(*) FROM (SELECT * FROM expected EXCEPT ALL SELECT * FROM actual)),
+               (SELECT count(*) FROM (SELECT * FROM actual EXCEPT ALL SELECT * FROM expected))
+    """).fetchone()
+    if missing or extra:
+        raise PipelineError(f'Gold grain mismatch: {name}, missing={missing}, extra={extra}')
 
 
 def check_data_quality(candidate, receipt):
@@ -246,7 +305,7 @@ def check_data_quality(candidate, receipt):
             if actual != names:
                 raise PipelineError(f'Unexpected tables/views in {schema} schema')
 
-        # Enforce zero customer PII columns in any Gold table or enriched Silver line view.
+        # Block named private fields. customer_id still links internal lines to customers.
         pii_hits = conn.execute(
             '''SELECT table_schema, table_name, column_name
                FROM information_schema.columns
@@ -324,38 +383,7 @@ def check_data_quality(candidate, receipt):
                 or (raw_profit if raw_profit is not None else Decimal(0)) != Decimal(str(sales_receipt['sums']['profit']))):
             raise PipelineError('Sales totals/nulls disagree with extraction receipt')
 
-        # Reconcile Gold marts against line baseline and verify profit_margin guards.
-        expected_mart = (raw_rows, raw_qty, raw_sales, raw_profit, raw_null_sales, raw_null_profit)
-        for mart in ('gold.mart_monthly_performance', 'gold.mart_product_performance'):
-            mart_row = conn.execute(f'''
-                SELECT
-                    coalesce(sum(line_count), 0),
-                    sum(quantity),
-                    sum(sales),
-                    sum(profit),
-                    coalesce(sum(missing_sales_lines), 0),
-                    coalesce(sum(missing_profit_lines), 0)
-                FROM {mart}
-            ''').fetchone()
-            actual_mart = (
-                _to_int(mart_row[0]),
-                _to_int(mart_row[1]),
-                _to_decimal(mart_row[2]),
-                _to_decimal(mart_row[3]),
-                _to_int(mart_row[4]),
-                _to_int(mart_row[5]),
-            )
-            if actual_mart != expected_mart:
-                raise PipelineError(f'Gold mart roll-up mismatch: {mart}')
-            bad_margin = conn.execute(f'''
-                SELECT count(*) FROM {mart}
-                WHERE ((missing_sales_lines > 0 OR missing_profit_lines > 0 OR sales IS NULL OR sales = 0)
-                       AND profit_margin IS NOT NULL)
-                   OR (missing_sales_lines = 0 AND missing_profit_lines = 0
-                       AND sales IS NOT NULL AND sales <> 0 AND profit_margin IS NULL)
-            ''').fetchone()[0]
-            if bad_margin:
-                raise PipelineError(f'Gold mart profit_margin guard violation: {mart}')
+        check_commercial_grain(conn)
 
         # Independently compute dynamic orphan union, unknown sales amount, and order conflict metrics from raw.
         raw_dq = conn.execute('''
@@ -513,6 +541,7 @@ def check_data_quality(candidate, receipt):
     return {
         'status': 'passed',
         'gold_pii_columns_detected': 0,
+        'reconciled_grains': ['row_id', 'month/market/segment', 'month/product_code'],
         'dimension_counts': dim_counts,
         'sales_line_count': raw_rows,
         'distinct_order_count': raw_orders,
@@ -602,8 +631,10 @@ def run_dbt(command, extraction_id):
                     env=env, stdout=output, stderr=subprocess.STDOUT, timeout=300, check=False)
             if result.returncode:
                 raise PipelineError(f'dbt {command} failed; inspect private artifacts: {artifact}')
-            report.update(check_results(artifact, command))
-            lineage = check_lineage(read_json(artifact / 'target/manifest.json'))
+            manifest = read_json(artifact / 'target/manifest.json')
+            report.update(check_results(artifact, command, manifest))
+            lineage = check_lineage(manifest)
+            lineage['dbt_invocation_id'] = report['dbt_invocation_id']
             lineage_path = artifact / 'lineage.json'
             lineage_path.write_text(json_text(lineage) + '\n')
             check_snapshot(candidate, receipt)

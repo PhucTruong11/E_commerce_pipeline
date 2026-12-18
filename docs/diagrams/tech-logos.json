@@ -63,7 +63,22 @@
       "source_sha256": "2d53f8978d58ac12411fc618569a492922bb15e3e1798b56ba1511e72c62f826",
       "collection": "Simple Icons",
       "collection_url": "https://github.com/simple-icons/simple-icons"
+    },
+    {
+      "name": "Streamlit",
+      "symbol": "logo-streamlit",
+      "downloaded_from": "https://cdn.simpleicons.org/streamlit",
+      "upstream_source": "https://www.streamlit.io/brand",
+      "original_viewbox": "0 0 24 24",
+      "source_sha256": "e4376e9336be556ab4a034eff4e9113d97d74ee4446e0c969751f26dd117f4b6",
+      "collection": "Simple Icons",
+      "collection_url": "https://github.com/simple-icons/simple-icons",
+      "brand_guidelines": "https://www.streamlit.io/brand"
     }
   ],
-  "provenance": "Airflow/dbt/Docker/PostgreSQL/Python vectors reused from the locally available LaplapTech diagram; original upstream attribution is retained. DuckDB was retrieved from Simple Icons."
+  "provenance": "Airflow/dbt/Docker/PostgreSQL/Python vectors reused from the locally available LaplapTech diagram; original upstream attribution is retained. DuckDB was retrieved from Simple Icons. Streamlit in overview and tech-stack-flow is reused from laplaptech_pipeline/assets/data-flow.svg. See the source metadata below.",
+  "related_diagrams": [
+    "overview.svg",
+    "tech-stack-flow.svg"
+  ]
 }

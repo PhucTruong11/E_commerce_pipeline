@@ -1,6 +1,6 @@
 # Data modeling và grain
 
-> Cập nhật 06/12/2026: raw/Bronze checkpoint đạt 35 dbt tests trên snapshot thật 24/10 và 20 nhóm fixture ingestion/dbt. Silver có 4 drafts disabled/chưa hoàn thiện; Gold và semantic profiling vẫn là kế hoạch. Grain/metric definitions còn mở không được suy từ test pass. [Plan Silver/Gold](plans/raw-to-gold.md#silver) ghi files và acceptance theo từng bước.
+> Đã triển khai 4 Bronze view, 5 Silver view và 5 Gold table. [Mốc kiểm tra C4](plans/raw-to-gold.md#evidence) xác nhận grain dòng bán hàng. Các bảng theo đơn hàng, khách hàng và giỏ hàng vẫn chờ quy tắc nghiệp vụ.
 
 ![Model flow](diagrams/model-flow.svg)
 
@@ -16,7 +16,7 @@
 | mart_customer_rfm | B05 khách hàng, sau P1 | Fixed as-of/window, scoring/ties, đủ thời gian quan sát |
 | mart_market_basket | B06 basket, sau P1 | Distinct products/order, đúng population và đủ support |
 
-Bảng trên là thiết kế, không phải danh sách models đã chạy. Hai staging views đầu tiên là bước chuẩn bị cho B01–B03; Raw đã typed và Bronze dự kiến giữ nguyên nên không cast lại tiền sang float để làm Silver.
+Các bảng đã có cho B01–B04 là `fct_order_lines`, `mart_monthly_performance` và `mart_product_performance`. Phân tích giá trị tiền giữ DECIMAL. Hai mart chất lượng và metadata ghi phạm vi snapshot.
 
 ## 1. Nguồn và khóa
 
@@ -33,13 +33,13 @@ Không dùng `(order_id, product_code)` làm khóa dòng mặc định. Nếu or
 
 ## 2. DuckDB raw và dbt Bronze
 
-`raw.ecom_sales`, `raw.customer`, `raw.product`, `raw.region` giữ typed PostgreSQL snapshot và extraction lineage, do Python nạp. Mỗi candidate nhận đủ 4 bảng, không union các snapshot. dbt đọc `source('raw', ...)`; bạn đã viết `bronze.bronze_ecom_sales`, `bronze_customer`, `bronze_product`, `bronze_region` bằng explicit projections giữ keys/values/lineage. Bronze dùng view; Silver sẽ đọc `ref('bronze_*')`. Xem mẫu macro và tests trong [plan thực hành](plans/raw-to-gold.md).
+`raw.ecom_sales`, `raw.customer`, `raw.product`, `raw.region` giữ typed PostgreSQL snapshot và extraction lineage, do Python nạp. Mỗi candidate nhận đủ 4 bảng, không union các snapshot. dbt đọc `source('raw', ...)`; bạn đã viết `bronze.bronze_ecom_sales`, `bronze_customer`, `bronze_product`, `bronze_region` bằng explicit projections giữ keys/values/lineage. Bronze dùng view; Silver đọc `ref('bronze_*')`. Xem mẫu macro và tests trong [plan thực hành](plans/raw-to-gold.md).
 
 CSV chỉ lưu baseline bootstrap. Source có OLTP changes thì cần PG backup/change journal để phục hồi lịch sử; không có MinIO archive. Xem [snapshot contract](architecture.md).
 
 ## 3. DuckDB Silver · staging views
 
-Giữ tên working tree silver_*; staging/intermediate là vai trò model, không bắt buộc prefix stg_ hoặc physical schema khác. Các file đang draft, chưa coi là implemented/pass. Bronze/Silver nhẹ giữ views; chỉ materialize table khi cần thực thi toàn cast/reuse nặng và đã test/đo trong resource cap.
+Bốn staging view chuẩn hóa nhãn bằng `nullif(trim(...), '')`. Không làm sạch mã định danh theo cách có thể thay đổi điều kiện JOIN. Cả bốn view và `int_order_lines_enriched` cùng nằm trong schema Silver.
 
 | Model | Grain | Trách nhiệm |
 | --- | --- | --- |
@@ -60,9 +60,11 @@ Dedup không phải mặc định dùng `ROW_NUMBER()` rồi lấy bất kỳ d�
 | `int_order_products` | Một order key × product code | Distinct sản phẩm trước basket |
 | `int_order_product_pairs` | Một order key × cặp sản phẩm | Self-join với `product_a < product_b` |
 
-Baseline có 0 sales orphan customer, 2 orphan product và 2 orphan region (các tập có thể chồng nhau). Source/raw giữ toàn bộ; Bronze phải bảo toàn và báo counts, không tạo FK cứng. Silver dùng LEFT JOIN và cờ unknown; chưa tự tạo dimension member giả. Không để inner join âm thầm làm mất sales; không để duplicate dimension nhân doanh thu. Policy unknown phải được đo đếm và có ngưỡng chấp nhận được ghi trong config.
+Snapshot 24/10 có 3 dòng không khớp ít nhất một chiều, trong đó 2 thiếu sản phẩm và 2 thiếu vùng. Kiểm tra theo lookup key để phân biệt thiếu bản ghi với trường hợp có bản ghi nhưng nhãn NULL. Từ dòng thứ hai trong bảng trên là thiết kế dự kiến.
 
 ## 5. DuckDB Gold / marts · facts và aggregates
+
+Các bảng đã triển khai gồm `fct_order_lines`, `mart_monthly_performance`, `mart_product_performance`, `mart_data_quality` và `mart_pipeline_metadata`. Các bảng khác bên dưới là đề xuất.
 
 | Model | Grain | Sử dụng |
 | --- | --- | --- |
@@ -72,17 +74,17 @@ Baseline có 0 sales orphan customer, 2 orphan product và 2 orphan region (các
 | `dim_date` | Một calendar date | Calendar spine, tháng/năm và YoY |
 | `fct_order_lines` | Một sales row | Sales, profit, quantity, discount và các dimension keys |
 | `fct_orders` | Một order key | AOV, order count, loss-making orders |
-| `mart_monthly_performance` | Một tháng × market × segment | Sales, profit và YoY theo cùng grain |
+| `mart_monthly_performance` | Một tháng × market × segment | Sales, profit, margin và số dòng thiếu tiền. YoY chờ calendar spine |
 | `mart_category_discount_impact` | Một category × segment trong kỳ | Discount, sales, profit; quan sát tương quan |
 | `mart_customer_rfm` | Một customer × as_of_date | R/F/M, phân nhóm và cờ VIP at-risk theo quy tắc |
-| `mart_product_performance` | Một month × product_code cho mẫu MVP | Quantity, sales, profit và ranking |
+| `mart_product_performance` | Một month × product_code cho mẫu MVP | Quantity, sales, profit, margin và số dòng thiếu tiền |
 | `mart_market_basket` | Một cặp product codes × period_start × period_end | Basket count, support, confidence hai hướng, lift |
-| `mart_data_quality` | Một extraction_id | Sales-line/null/unknown counters và reconciliation; dự kiến |
-| `mart_pipeline_metadata` | Một extraction_id | Source snapshot instant/date coverage/build time; dự kiến |
+| `mart_data_quality` | Một extraction_id | Sales-line/null/unknown counters và reconciliation |
+| `mart_pipeline_metadata` | Một extraction_id | Source snapshot instant/date coverage/build time |
 
-Ưu tiên triển khai Silver đúng grain, `fct_order_lines`, `fct_orders`; profit/margin/loss/discount analyses trước, monthly/product marts tiếp theo; RFM sau khi chốt as-of/window và rule. Category discount có thể trả bằng analysis SQL; basket chỉ thêm sau khi product identity/population đã xác nhận. Không cần tạo tất cả models ngay để trả lời câu hỏi đơn giản.
+Dùng `count(distinct order_id)` để đếm mã nguồn. Hoãn `fct_orders` vì 11 mã đơn có nhiều khách hàng và 26 mã đơn có nhiều vùng. Chưa tính tỷ lệ đơn lỗ từ số dòng lỗ.
 
-Các facts/dimensions/analytics models cùng nằm trong schema `gold` ở MVP; staging và intermediate models nằm trong `silver`. Code tổ chức tại `dbt/models/bronze`, `silver`, `gold`; Raw source declarations nằm ở dbt/models/raw/sources.yml; Bronze gồm bốn SQL views đã build/đối soát; dbt source/model tests vẫn chưa triển khai, xem [review](plans/raw-to-gold.md#evidence). `dim_*` mô tả thực thể; `mart_*` chứa metric và mốc thời gian. Không gộp RFM vào customer dimension như một thuộc tính tĩnh. Lịch sử dimension trong MVP là current-state; chưa bảo đảm thuộc tính đúng tại thời điểm giao dịch.
+Runner đối soát hai chiều bằng `EXCEPT ALL` với các cột fact dựng lại từ raw. Sau đó so từng nhóm tháng × thị trường × phân khúc và tháng × mã sản phẩm, bao gồm cả nhóm NULL. Thiếu tiền hoặc tổng sales bằng 0 thì margin phải NULL. Khi đủ dữ liệu, margin bằng tổng profit chia tổng sales.
 
 ## 6. Metric contract cần chốt
 
