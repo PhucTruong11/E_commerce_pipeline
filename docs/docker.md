@@ -2,7 +2,7 @@
 
 [Sổ lệnh để copy vào Notepad](docker-commands.txt) dùng PowerShell 7, chia theo từng việc: kiểm tra, bật PostgreSQL có sẵn, build, bootstrap/extract, audit và dừng có điều kiện. Chỉ copy nhóm cần dùng; không chạy cả file như script. [Kết quả kiểm môi trường ngày 26/10/2026](#8-kiểm-môi-trường-ngày-26102026) ở cuối trang.
 
-**Môi trường dev đã được triển khai ngày 2026-10-24.** Có runtime Python + psycopg + DuckDB + dbt-duckdb, database/users riêng trên PostgreSQL chung và các lệnh kiểm tra bên dưới. Hai loader đã build, qua 12 kiểm tra fixture sau khi đổi layout và chạy dữ liệu thật thành công: 100.889 dòng PostgreSQL → DuckDB raw, retry bootstrap skipped. 4 Bronze views đã được build/đối soát theo [review](plans/raw-to-gold.md#evidence); ngày 06/12 raw/Bronze có thêm 35 dbt tests và guarded build/test đã đạt; Silver/Gold/insight và DAG chưa triển khai; `dbt debug` chỉ kiểm tra môi trường, không chứng minh pipeline đã chạy.
+Môi trường dev dùng Python, psycopg, DuckDB và dbt-duckdb trong Docker. PostgreSQL dùng chung service với database và role riêng. Trên snapshot 24/10, [mốc C4](plans/raw-to-gold.md#evidence) ghi nhận 14 model và 136 test. Xem [cách build/test](#dbt-checks) và [kiểm tra offline](#offline-dbt).
 
 ## 1. Hiểu đúng thành phần đang dùng
 
@@ -168,7 +168,7 @@ $ecomPlatformDir = 'D:\Dev\Project\airflow-platform'
 .\scripts\Invoke-Dev.ps1 -Action Extract -Role reader -PlatformDir $ecomPlatformDir
 ```
 
-Bootstrap tự tạo bảng từ typed contract, COPY bốn CSV và ghi ledger trong một transaction; không chạy SQL DDL riêng. Cùng baseline chạy lại là skipped, không reset nguồn. Extract đọc một PG snapshot, ghi candidate mới và đối soát hash/counts/nulls/totals trước khi xác nhận `validated_raw`, `storage_schema: raw`. Python không tạo Bronze/Silver/Gold; các lớp đó do bạn viết SQL dbt sau. Candidate mới không sửa/xóa candidate Bronze cũ.
+Bootstrap tự tạo bảng từ typed contract, COPY bốn CSV và ghi ledger trong một transaction; không chạy SQL DDL riêng. Cùng baseline chạy lại là skipped, không reset nguồn. Extract đọc một PG snapshot, ghi candidate mới và đối soát hash/counts/nulls/totals trước khi xác nhận `validated_raw`, `storage_schema: raw`. Python không tạo Bronze/Silver/Gold; các lớp đó do DbtBuild tạo. Candidate mới không sửa/xóa candidate Bronze cũ.
 
 Lần đổi raw đã kiểm ngày 24/10/2026: extraction_id `28f756d06b334dfca12f078774f00db9`, tổng 100.889 dòng; [record và đường dẫn candidate/receipt](plans/raw-to-gold.md#evidence). Bản DataGrip ở mục 5 vẫn là Bronze cũ.
 
@@ -182,7 +182,7 @@ Python host chỉ cần stdlib; test dùng PostgreSQL/runtime fixture riêng, kh
 
 Nếu thiếu secret, khôi phục đúng **file mật khẩu cũ**; không tự sinh lại mật khẩu cho DB đã provision. Wrapper dừng trước Docker khi secret là directory/missing. Không copy password vào terminal output hoặc Git.
 
-Tiếp theo: bổ sung source/model dbt tests cho 4 Bronze views đã viết theo [plan raw → Bronze → Silver](plans/raw-to-gold.md), sau đó Silver/Gold, reconciliation và immutable Gold publish; sau khi refresh CLI đạt mới thêm DAG vào shared Airflow.
+Phân tích B01–B04 dùng bản build đã đối soát. Chưa có lệnh publish, dashboard hoặc DAG cho e-commerce.
 
 Tham khảo: [Compose services](https://docs.docker.com/reference/compose-file/services/), [dbt-duckdb profile](https://github.com/duckdb/dbt-duckdb), [Psycopg connections](https://www.psycopg.org/psycopg3/docs/api/connections.html).
 
@@ -192,12 +192,12 @@ Tham khảo: [Compose services](https://docs.docker.com/reference/compose-file/s
 Registry vận hành đã có `projects.ecom`: `dbt_threads=1`, `services={}`, task
 `refresh={"memory_mib":1024,"cpus":1}`. Task dùng hai slot trong pool chung;
 không thêm service thường trực hoặc tăng pool. DuckDB nằm trong runtime, code
-dbt ở `/app/dbt`; Python nạp physical schema `raw`, dbt sẽ tạo
+dbt ở `/app/dbt`; Python nạp physical schema `raw`, dbt tạo
 `bronze`/`silver`/`gold`. Raw source YAML ở `dbt/models/raw/sources.yml`
 chỉ khai báo nguồn. Macro giữ đúng tên schema thay vì ghép thành `silver_gold`;
-Bốn Bronze views và lineage macro đã được build/đối soát; 35 source/model data tests đã đạt ngày 06/12 trên cùng snapshot 24/10.
+Bốn Bronze view, năm Silver view và năm Gold table đã có tests và kiểm tra lineage.
 
-Standalone Compose, Silver/Gold business models/tests, Gold publication,
+Standalone Compose, Gold publication,
 DAG distribution và CI còn là các bước triển khai tiếp theo theo
 [roadmap](roadmap.md). Khi sửa code Python/dbt/Dockerfile, rebuild bằng Action
 Build; không sửa dependencies trong runtime đang chạy hoặc dùng `.venv` TikTok.
@@ -228,10 +228,12 @@ Audit snapshot local: `reports/docker-review-2026-10-26/platform-audit.json` (Gi
 
 Không chạy lại Bootstrap/Extract, dbt build/data tests hoặc 12 ingestion fixtures trong đợt kiểm này. Raw/Bronze reconciliation gần nhất vẫn là [evidence 24/10](plans/raw-to-gold.md#evidence), không phải kiểm mới ngày 26/10. Root secrets, source data và registrations của project khác được giữ nguyên.
 
-[Sổ lệnh docker-commands.txt](docker-commands.txt) có đủ các actions hiện hỗ trợ. `Extract` tạo raw candidate mới và chưa tự build Bronze. Guarded raw/Bronze actions DbtBuild/DbtTest đã có theo mục 9; Silver/Gold, Streamlit và DAG ecom vẫn chưa triển khai.
+[Sổ lệnh](docker-commands.txt) liệt kê từng action. Extract chỉ tạo raw. Dùng DbtBuild cho các lớp dbt.
 
 
-## 9. Raw/Bronze build và test · đã kiểm ngày 06/12/2026
+<a id="9-rawbronze-build-và-test--đã-kiểm-ngày-06122026"></a>
+<a id="dbt-checks"></a>
+## 9. Kiểm tra raw và build Bronze, Silver, Gold
 
 ```powershell
 $ecomPlatformDir = 'D:/Dev/Project/airflow-platform'
@@ -242,10 +244,26 @@ $extractionId = '28f756d06b334dfca12f078774f00db9' # Chọn đúng receipt valid
 .\scripts\Invoke-Dev.ps1 -Action DbtTest -ExtractionId $extractionId -Role reader -PlatformDir $ecomPlatformDir
 ```
 
-DbtBuild kiểm receipt/path/contract/raw schema/hash/count/null/totals/lineage và tạo bản sao `/state/build/dbt/<run_id>/ecom_analytics.duckdb`; chỉ build/test raw/Bronze. Giữ basename, `.writer.lock`, 512 MB/1 thread, artifact riêng; không ghi raw gốc, bản DataGrip hay serving. Chỉ sau models/tests/reconciliation/reopen đạt mới atomically cập nhật `/state/artifacts/dbt-build/<extraction_id>.json` (private last-good build pointer). DbtTest yêu cầu build tốt cùng extraction/code hash và test trên bản sao khác; không sửa pointer. Sửa code phải rebuild image rồi DbtBuild. Silver/Gold đang disabled; runner chưa hỗ trợ các lớp đó.
+DbtBuild đối soát receipt, schema, hash và lineage của raw. Dưới `.writer.lock`, dbt chạy trên bản sao riêng `/state/build/dbt/<run_id>/ecom_analytics.duckdb`. Runner so `invocation_id`, phiên bản, lệnh, node, trạng thái và quan hệ phụ thuộc. Sau khi mở lại read-only và đối soát fact cùng hai mart theo nhóm, runner mới thay con trỏ nội bộ `/state/artifacts/dbt-build/<extraction_id>.json`. Nếu thất bại, bản tốt cũ vẫn giữ nguyên. DbtTest dùng bản sao khác của build đạt cùng extraction và hash code dbt. Khi sửa code, rebuild image rồi chạy lại DbtBuild.
 
 Manual wrapper vẫn yêu cầu scheduler OFF và kiểm live budget. Không cần kết nối PostgreSQL để chạy models trên file đã extract; Compose vẫn dùng cấu hình/platform/secrets hiện có. Không tự tắt shared services hoặc reset nguồn. Timeout dbt 300 giây; artifacts/candidates còn giữ để chẩn đoán, chưa có retention tự động.
 
-Evidence mới: `DbtBuild` run `97d8532a8cd242798618ecada04fbf59` đạt **4 models + 35 tests**; `DbtTest` run `33ffb06f20344cd09f9c6d0b22251f14` đạt **35 tests**. Raw snapshot là ngày 24/10, 100.889 dòng, orphans 0/2/2; đây không phải source refresh ngày 06/12. Receipts/manifest/run_results/console.log nằm `/state/artifacts/dbt-build/<build_run_id>/` và `/state/artifacts/dbt-test/<test_run_id>/` trong ecom-dev-artifacts. Private test copy nằm `/state/build/dbt/<test_run_id>/`. Hai commands dùng budget **3328/8192 MiB**, không đổi registry/services; các runtime đều tự xóa khi xong.
+**Lịch sử** ngày 06/12 đạt 4 model và 35 test. Ngày 07/12 đạt 14 model và 136 test trên cùng snapshot 24/10, cùng 27 nhóm fixture Docker. [Mã lần chạy và bằng chứng](plans/raw-to-gold.md#evidence) thuộc phiên bản trước thay đổi batch và đối soát theo nhóm.
 
-Lệnh fixture `python tests/integration/test_ingestion.py --platform-dir $ecomPlatformDir` đạt **20 nhóm checks** trên synthetic PostgreSQL/runtime riêng, gồm regression value/lineage/type, raw mutation, zero test execution, code mismatch, lock và failed build giữ bản tốt. Không dùng CSV, secrets hoặc warehouse data thật trong fixtures. Gold publish, CI và full refresh vẫn chưa triển khai. Plan tiếp theo nằm trong [Silver/Gold](plans/raw-to-gold.md#silver).
+<a id="offline-dbt"></a>
+## 10. Kiểm thử cô lập khi không dùng Docker
+
+Từ thư mục gốc, trong môi trường Python 3.13 có dbt CLI và các gói của `requirements.lock.txt`, chạy `python -m tests.offline_dbt`. Script tự tạo thư mục tạm và profile DuckDB riêng. Không cần CSV thật, PostgreSQL hay volume. Bốn bảng giả lập dùng ngày bán trong tháng 1 và tháng 3/2025, mốc trích xuất 01/04/2025 UTC.
+
+Bộ kiểm tra chạy build và test, đối soát với raw, đổi nhãn thị trường, thay một xu, xóa nhóm NULL và ghép sai artifact. Mỗi thay đổi dữ liệu thử nghiệm được rollback. Dùng [fixture Docker](../tests/integration/test_ingestion.py) để kiểm thêm PostgreSQL, role, writer lock và con trỏ bản tốt. Lệnh offline chỉ dùng file tạm.
+
+**Phép đo riêng bước ghi.** Dùng `python -m tests.benchmark_batch` để chạy lại. Python 3.13.15 trên Windows, DuckDB 2.0.0 trong bộ nhớ, 512 MB và 1 luồng. Cùng 5.000 dòng giả lập, 5 batch, chạy xen kẽ hai cách, bỏ lượt khởi động cho mỗi cách. Thời gian gồm ghi và commit, chưa gồm đọc PostgreSQL hay dbt.
+
+| Cách ghi | 5 lần đo (ms) | Trung vị (ms) |
+| --- | --- | ---: |
+| executemany | 3203,36 · 3152,95 · 3190,97 · 3076,55 · 3085,12 | 3152,95 |
+| INSERT với danh sách theo cột | 74,35 · 72,90 · 73,60 · 73,37 · 77,39 | 73,60 |
+
+Số dòng, NULL, tổng và SHA-256 theo khóa trùng khớp. Phép thử quy mô riêng trên 100.889 dòng **giả lập** gồm 51.290 dòng bán hàng cũng đạt build, lineage và đối soát. [Nghiệm thu trên hai snapshot thật](plans/raw-to-gold.md#foundation-acceptance) xác nhận kết quả của image sau tối ưu.
+
+**Đo lại trong Docker.** Cùng fixture 5.000 dòng, Python 3.13.17, DuckDB 2.0.0, runtime giới hạn 1 CPU và 1.024 MiB. Trung vị 5 lượt của `executemany` là 2.517,11 ms và của `write_batch` là 55,93 ms. Thời gian ghi và commit giảm 97,78% trên fixture. Chưa đo mức tăng tốc của toàn pipeline.
