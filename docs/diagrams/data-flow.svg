@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1100" viewBox="0 0 1600 1100" role="img" aria-labelledby="title desc">
   <title id="title">Xóm E-Com: business questions, dbt and trusted insights</title>
-  <desc id="desc">Commercial analytics roadmap. Ask about profitability and loss, discount, product mix and trends; agree on metrics and grain; build dbt models and tests; use SQL evidence to propose and validate actions. The PostgreSQL-to-DuckDB raw foundation is implemented. Four dbt Bronze views are built and reconciled; dbt data tests, Silver, Gold, reporting and publication remain planned. No business findings have been published.</desc>
+  <desc id="desc">Four business questions drive the design. Raw, Bronze, Silver and Gold have passed checks. Commercial analyses and publication are planned.</desc>
   <defs>
     <marker id="data-arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1 L11 6 L1 11Z" fill="#6ddcc4"/></marker>
     <marker id="context-arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1 L11 6 L1 11Z" fill="#b9a9f3"/></marker>
@@ -19,7 +19,7 @@
     </style>
   </defs>
   <rect width="1600" height="1100" rx="28" fill="#0d1422"/>
-  <text x="62" y="48" class="eyebrow">XÓM E-COM / COMMERCIAL ANALYTICS + DBT · 2026-10-24</text>
+  <text x="62" y="48" class="eyebrow">XÓM E-COM / COMMERCIAL ANALYTICS + DBT · C4</text>
   <text x="62" y="108" class="title">Business questions → trusted insights</text>
   <text x="62" y="148" class="subtitle">Understand the business · define the metrics · model the grain · validate the evidence</text>
   <rect x="62" y="198" width="465" height="112" rx="18" fill="#1c2338" stroke="#665e8a" stroke-width="1.5"/>
@@ -48,28 +48,28 @@
   <path d="M282 514 V590" class="data-edge"/>
   <path d="M800 514 V590" class="context-edge"/>
   <rect x="62" y="590" width="440" height="196" rx="18" fill="#19332e" stroke="#538d7e" stroke-width="1.5"/>
-  <text x="86" y="620" class="tag" fill="#7fe1c5">LOADED · DBT SOURCE TESTS NEXT</text>
+  <text x="86" y="620" class="tag" fill="#7fe1c5">LOADED · SOURCE TESTS PASSED</text>
   <text x="86" y="658" class="heading">DuckDB · raw</text>
   <text x="86" y="696" class="body">4 typed source snapshots</text>
   <text x="86" y="730" class="small">Counts / hashes / lineage reconciled</text>
   <text x="86" y="762" class="small">Source declarations + extraction metadata</text>
   <rect x="580" y="590" width="440" height="196" rx="18" fill="#28253b" stroke="#80709e" stroke-width="1.5"/>
-  <text x="604" y="620" class="tag" fill="#edc984">BRONZE READY · SILVER NEXT</text>
+  <text x="604" y="620" class="tag" fill="#edc984">VERIFIED · 9 VIEWS</text>
   <text x="604" y="658" class="heading">dbt · Bronze → Silver</text>
   <text x="604" y="696" class="body">Verified views → staging + joins</text>
   <text x="604" y="730" class="small">Keep row grain / precision / unknowns</text>
-  <text x="604" y="762" class="small">Next: source / model data tests</text>
+  <text x="604" y="762" class="small">Source and model tests passed</text>
   <rect x="1098" y="590" width="440" height="196" rx="18" fill="#332e21" stroke="#ac985a" stroke-width="1.5"/>
-  <text x="1122" y="620" class="tag" fill="#edc984">PLANNED · DBT MODELS</text>
+  <text x="1122" y="620" class="tag" fill="#edc984">VERIFIED · 5 TABLES</text>
   <text x="1122" y="658" class="heading">dbt · Gold</text>
-  <text x="1122" y="696" class="body">Line / order facts + reusable marts</text>
+  <text x="1122" y="696" class="body">Line fact + four marts</text>
   <text x="1122" y="730" class="small">Profit / margin / loss / time / product</text>
-  <text x="1122" y="762" class="small">Build only what the questions need</text>
+  <text x="1122" y="762" class="small">Order totals await a verified key</text>
   <path d="M502 688 H580" class="data-edge"/>
-  <path d="M1020 688 H1098" class="context-edge"/>
+  <path d="M1020 688 H1098" class="data-edge"/>
   <path d="M1318 786 V850" class="context-edge"/>
   <rect x="62" y="850" width="440" height="159" rx="18" fill="#1c2839" stroke="#607d9d" stroke-width="1.5"/>
-  <text x="86" y="880" class="tag" fill="#edc984">NEXT · ANALYTICAL QUALITY GATES</text>
+  <text x="86" y="880" class="tag" fill="#edc984">VERIFIED · DATA QUALITY</text>
   <text x="86" y="920" class="heading">Grain · keys · totals</text>
   <text x="86" y="954" class="body">Preserve all eligible sales rows</text>
   <text x="86" y="986" class="small">Publish unknown / null coverage</text>
@@ -82,6 +82,6 @@
 <circle cx="68" cy="1046" r="5" fill="#7fe1c5"/>
   <text x="83" y="1052" class="small">Foundation implemented</text>
 <circle cx="368" cy="1046" r="5" fill="#edc984"/>
-  <text x="383" y="1052" class="small">dbt tests / Silver / Gold / analyses planned</text>
+  <text x="383" y="1052" class="small">SQL analyses and publication planned</text>
   <text x="62" y="1084" class="small">P1: profit, discount, product and trends · P2: customers / RFM / basket · Airflow, CDC and dashboard later</text>
 </svg>

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1180" viewBox="0 0 1800 1180" role="img" aria-labelledby="title desc">
   <title id="title">Xóm E-Com technical architecture with technology logos</title>
-  <desc id="desc">Architecture supporting commercial analytics. Four CSVs bootstrap a separate source database on shared PostgreSQL. Python in a Docker runtime extracts a consistent read-only snapshot to DuckDB raw. dbt Core with dbt-duckdb executes four verified Bronze views and will execute Silver and Gold SQL in the same DuckDB candidate. Tests, reconciliation, Gold-only publication and SQL insight reports are planned. A shared Apache Airflow control plane exists; the e-commerce DAG integration is planned. The implemented foundation is CSV to PostgreSQL to reconciled DuckDB raw. Logos are embedded vector assets with provenance in tech-logos.json.</desc>
+  <desc id="desc">A consistent PostgreSQL snapshot feeds four raw DuckDB tables. dbt builds nine views and five private Gold tables. Serving and Airflow scheduling are planned.</desc>
   <defs>
     <symbol xmlns="http://www.w3.org/2000/svg" id="logo-apacheairflow" viewBox="0 0 175 175" fill="none">
       <g clip-path="url(#apacheairflow-clip0)">
@@ -69,11 +69,11 @@
     </style>
   </defs>
   <rect width="1800" height="1180" rx="28" fill="#0d1422"/>
-  <text x="62" y="48" class="eyebrow">XÓM E-COM / TECHNICAL ARCHITECTURE · 2026-10-24</text>
+  <text x="62" y="48" class="eyebrow">XÓM E-COM / TECHNICAL ARCHITECTURE · C4</text>
   <text x="62" y="108" class="title">Architecture behind the business answers</text>
   <text x="62" y="148" class="subtitle">PostgreSQL source → DuckDB warehouse → dbt models → evidence and commercial decisions</text>
   <rect x="1384" y="30" width="354" height="44" rx="18" fill="#253345" stroke="#58708f" stroke-width="1.5"/>
-  <text x="1404" y="58" class="tag" fill="#d6dff1">BRONZE READY · TESTS NEXT</text>
+  <text x="1404" y="58" class="tag" fill="#d6dff1">14 MODELS · 136 TESTS</text>
   <rect x="62" y="190" width="1676" height="104" rx="18" fill="#201f36" stroke="#766398" stroke-width="1.5" stroke-dasharray="8 6"/>
   <use href="#logo-apacheairflow" x="88" y="214" width="54" height="54" preserveAspectRatio="xMidYMid meet"/>
   <text x="164" y="230" class="heading">Shared Apache Airflow</text>
@@ -110,8 +110,8 @@
   <rect x="550" y="708" width="300" height="100" rx="18" fill="#2b263b" stroke="#8471a4" stroke-width="1.5"/>
 <rect x="573" y="724" width="122" height="38" rx="8" fill="#ffffff"/>
   <use href="#logo-dbt" x="583" y="731" width="102" height="24" preserveAspectRatio="xMidYMid meet"/>
-  <text x="710" y="749" class="tag" fill="#edca87">4 VIEWS READY</text>
-  <text x="574" y="790" class="body">Bronze views · tests next</text>
+  <text x="710" y="749" class="tag" fill="#edca87">14 MODELS</text>
+  <text x="574" y="790" class="body">Build · tests · lineage</text>
   <rect x="910" y="466" width="798" height="334" rx="18" fill="#1a293a" stroke="#6d8eac" stroke-width="1.5"/>
   <use href="#logo-duckdb" x="936" y="490" width="54" height="54" preserveAspectRatio="xMidYMid meet"/>
   <text x="1014" y="520" class="heading">DuckDB warehouse</text>
@@ -128,25 +128,25 @@
   <text x="1136" y="731" class="small">Values / lineage</text>
   <rect x="1318" y="590" width="170" height="170" rx="18" fill="#2a273d" stroke="#8a78a8" stroke-width="1.5"/>
   <text x="1332" y="628" class="name">Silver</text>
-  <text x="1332" y="657" class="tag" fill="#edca87">PLANNED</text>
+  <text x="1332" y="657" class="tag" fill="#7de0c3">VERIFIED</text>
   <text x="1332" y="697" class="small">Staging / joins</text>
   <text x="1332" y="731" class="small">Grain / flags</text>
   <rect x="1514" y="590" width="168" height="170" rx="18" fill="#383120" stroke="#b09b5b" stroke-width="1.5"/>
   <text x="1528" y="628" class="name">Gold</text>
-  <text x="1528" y="657" class="tag" fill="#edca87">PLANNED</text>
+  <text x="1528" y="657" class="tag" fill="#7de0c3">VERIFIED</text>
   <text x="1528" y="697" class="small">Facts / marts</text>
   <text x="1528" y="731" class="small">Business KPIs</text>
   <path d="M442 710 H490 V572 H550" class="data"/>
   <path d="M850 572 H880 V675 H936" class="data"/>
   <path d="M1096 675 H1122" class="data"/>
-  <path d="M1292 675 H1318" class="planned"/>
-  <path d="M1488 675 H1514" class="planned"/>
+  <path d="M1292 675 H1318" class="data"/>
+  <path d="M1488 675 H1514" class="data"/>
   <path d="M700 678 V708" class="planned"/>
   <path d="M850 758 H880 V820 H1207 V760" class="planned"/>
   <text x="1030" y="836" class="tag" fill="#c5b6f8">DBT EXECUTES SQL IN DUCKDB</text>
   <path d="M1598 760 V865" class="planned"/>
   <rect x="910" y="865" width="798" height="38" rx="18" fill="#2b2a35" stroke="#8b7a5b" stroke-width="1.5"/>
-  <text x="932" y="891" class="tag" fill="#e6cb8c">PLANNED · TESTS + RECONCILIATION → GOLD-ONLY RELEASE</text>
+  <text x="932" y="891" class="tag" fill="#e6cb8c">CHECKS PASSED · GOLD-ONLY RELEASE PLANNED</text>
   <path d="M1309 903 V924" class="planned"/>
   <rect x="910" y="924" width="798" height="148" rx="18" fill="#1d2c40" stroke="#7194b7" stroke-width="1.5"/>
 <path d="M940 971 V943 H963 M970 971 V934 H994 M1001 971 V950 H1025" fill="none" stroke="#a5c5e8" stroke-width="3"/>
@@ -155,11 +155,11 @@
   <text x="934" y="1044" class="tag" fill="#c5b6f8">PLANNED · EVIDENCE + CAVEATS + PROPOSED ACTIONS</text>
   <rect x="62" y="924" width="788" height="148" rx="18" fill="#162c2a" stroke="#4d8175" stroke-width="1.5"/>
   <text x="86" y="956" class="tag" fill="#7de0c3">IMPLEMENTED FOUNDATION</text>
-  <text x="86" y="996" class="heading">CSV → PostgreSQL → raw → Bronze views</text>
+  <text x="86" y="996" class="heading">CSV → PostgreSQL → raw → dbt Gold</text>
   <text x="86" y="1036" class="small">Consistent snapshot · Decimal/date · value hashes / rows / totals</text>
 <path d="M62 1122 H123" class="data"/>
   <text x="143" y="1129" class="small">Implemented data movement</text>
 <path d="M514 1122 H575" class="planned"/>
   <text x="595" y="1129" class="small">Planned flow / SQL control</text>
-  <text x="62" y="1164" class="eyebrow">Logos identify tools · Bronze views verified · dbt data tests, Silver/Gold, publication and ecom DAG planned · vector sources: tech-logos.json</text>
+  <text x="62" y="1164" class="eyebrow">Logos identify tools · Raw to Gold verified · publication and ecom DAG planned · vector sources: tech-logos.json</text>
 </svg>
