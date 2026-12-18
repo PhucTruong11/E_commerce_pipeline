@@ -221,6 +221,70 @@ def _to_decimal(value):
     return None if value is None else Decimal(str(value))
 
 
+def check_commercial_grain(conn):
+    """Verify attribution independently of dbt macros, including NULL groups and orphan keys."""
+    # Compare both directions with multiplicity. Return counts only, never customer data.
+    expected_lines = """
+        SELECT s.row_id, s.order_id, s.order_date, s.customer_id, s.product_code, s.region_code,
+               nullif(trim(s.segment), '') AS segment, nullif(trim(r.country), '') AS country,
+               nullif(trim(r.market), '') AS market, nullif(trim(p.product), '') AS product_name,
+               nullif(trim(p.category), '') AS category, nullif(trim(p.subcategory), '') AS subcategory,
+               s.quantity, s.sales, s.discount, s.profit,
+               c.customer_id IS NULL, p.product_code IS NULL, r.region_code IS NULL,
+               s.sales IS NULL, s.profit IS NULL, s._extraction_id, s._extracted_at, s._source_table
+        FROM raw.ecom_sales s
+        LEFT JOIN raw.customer c USING (customer_id)
+        LEFT JOIN raw.product p USING (product_code)
+        LEFT JOIN raw.region r USING (region_code)
+    """
+    fact = 'gold.fct_order_lines'
+    compare_rows(conn, fact, expected_lines, """
+        SELECT row_id, order_id, order_date, customer_id, product_code, region_code,
+               segment, country, market, product_name, category, subcategory,
+               quantity, sales, discount, profit,
+               is_unknown_customer, is_unknown_product, is_unknown_region,
+               is_missing_sales, is_missing_profit, _extraction_id, _extracted_at, _source_table
+        FROM gold.fct_order_lines
+    """)
+
+    # The fact has just been checked against raw at row_id. Rebuild each roll-up
+    # at its business keys; grand totals alone cannot detect swapped labels.
+    for mart, dimensions in (
+        ('gold.mart_monthly_performance', 'market, segment'),
+        ('gold.mart_product_performance', 'product_code, product_name, category, subcategory'),
+    ):
+        compare_rows(conn, mart, f"""
+            SELECT date_trunc('month', order_date)::DATE, {dimensions},
+                   count(*), sum(quantity), sum(sales), sum(profit),
+                   count(*) FILTER (WHERE sales IS NULL), count(*) FILTER (WHERE profit IS NULL),
+                   min(_extraction_id), max(_extracted_at)
+            FROM gold.fct_order_lines
+            GROUP BY ALL
+        """, f"""
+            SELECT month, {dimensions}, line_count, quantity, sales, profit,
+                   missing_sales_lines, missing_profit_lines, _extraction_id, _extracted_at
+            FROM {mart}
+        """)
+        bad = conn.execute(f"""
+            SELECT count(*) FROM {mart}
+            WHERE profit_margin IS DISTINCT FROM
+                CASE WHEN missing_sales_lines = 0 AND missing_profit_lines = 0
+                     THEN profit / nullif(sales, 0) END
+        """).fetchone()[0]
+        if bad:
+            raise PipelineError(f'Gold margin mismatch: {mart}')
+
+
+def compare_rows(conn, name, expected, actual):
+    missing, extra = conn.execute(f"""
+        WITH expected AS ({expected}), actual AS ({actual})
+        SELECT (SELECT count(*) FROM (SELECT * FROM expected EXCEPT ALL SELECT * FROM actual)),
+               (SELECT count(*) FROM (SELECT * FROM actual EXCEPT ALL SELECT * FROM expected))
+    """).fetchone()
+    if missing or extra:
+        raise PipelineError(f'Gold grain mismatch: {name}, missing={missing}, extra={extra}')
+
+
 def check_data_quality(candidate, receipt):
     if not candidate.is_file() or Path(str(candidate) + '.wal').exists():
         raise PipelineError('Built candidate must exist and be closed/checkpointed before DQ audit')
@@ -241,7 +305,7 @@ def check_data_quality(candidate, receipt):
             if actual != names:
                 raise PipelineError(f'Unexpected tables/views in {schema} schema')
 
-        # Enforce zero customer PII columns in any Gold table or enriched Silver line view.
+        # Block named private fields. customer_id still links internal lines to customers.
         pii_hits = conn.execute(
             '''SELECT table_schema, table_name, column_name
                FROM information_schema.columns
@@ -319,38 +383,7 @@ def check_data_quality(candidate, receipt):
                 or (raw_profit if raw_profit is not None else Decimal(0)) != Decimal(str(sales_receipt['sums']['profit']))):
             raise PipelineError('Sales totals/nulls disagree with extraction receipt')
 
-        # Reconcile Gold marts against line baseline and verify profit_margin guards.
-        expected_mart = (raw_rows, raw_qty, raw_sales, raw_profit, raw_null_sales, raw_null_profit)
-        for mart in ('gold.mart_monthly_performance', 'gold.mart_product_performance'):
-            mart_row = conn.execute(f'''
-                SELECT
-                    coalesce(sum(line_count), 0),
-                    sum(quantity),
-                    sum(sales),
-                    sum(profit),
-                    coalesce(sum(missing_sales_lines), 0),
-                    coalesce(sum(missing_profit_lines), 0)
-                FROM {mart}
-            ''').fetchone()
-            actual_mart = (
-                _to_int(mart_row[0]),
-                _to_int(mart_row[1]),
-                _to_decimal(mart_row[2]),
-                _to_decimal(mart_row[3]),
-                _to_int(mart_row[4]),
-                _to_int(mart_row[5]),
-            )
-            if actual_mart != expected_mart:
-                raise PipelineError(f'Gold mart roll-up mismatch: {mart}')
-            bad_margin = conn.execute(f'''
-                SELECT count(*) FROM {mart}
-                WHERE ((missing_sales_lines > 0 OR missing_profit_lines > 0 OR sales IS NULL OR sales = 0)
-                       AND profit_margin IS NOT NULL)
-                   OR (missing_sales_lines = 0 AND missing_profit_lines = 0
-                       AND sales IS NOT NULL AND sales <> 0 AND profit_margin IS NULL)
-            ''').fetchone()[0]
-            if bad_margin:
-                raise PipelineError(f'Gold mart profit_margin guard violation: {mart}')
+        check_commercial_grain(conn)
 
         # Independently compute dynamic orphan union, unknown sales amount, and order conflict metrics from raw.
         raw_dq = conn.execute('''
@@ -508,6 +541,7 @@ def check_data_quality(candidate, receipt):
     return {
         'status': 'passed',
         'gold_pii_columns_detected': 0,
+        'reconciled_grains': ['row_id', 'month/market/segment', 'month/product_code'],
         'dimension_counts': dim_counts,
         'sales_line_count': raw_rows,
         'distinct_order_count': raw_orders,
