@@ -60,7 +60,11 @@ def build_lock():
 
 def json_value(value):
     if isinstance(value, Decimal):
-        return '0' if value == 0 else format(value.normalize(), 'f')
+        # normalize() can round large DECIMAL(38,2) totals under the default context.
+        if not value:
+            return '0'
+        number = format(value, 'f')
+        return number.rstrip('0').rstrip('.') if '.' in number else number
     if isinstance(value, (date, datetime)):
         return value.isoformat()
     raise TypeError('Unsupported report value type')
