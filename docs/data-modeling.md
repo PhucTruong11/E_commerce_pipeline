@@ -2,7 +2,7 @@
 
 > Đã triển khai 4 Bronze view, 5 Silver view và 5 Gold table. [Mốc kiểm tra C4](plans/raw-to-gold.md#evidence) xác nhận grain dòng bán hàng. Các bảng theo đơn hàng, khách hàng và giỏ hàng vẫn chờ quy tắc nghiệp vụ.
 
-![Model flow](diagrams/model-flow.svg)
+[![Tổng quan mô hình dữ liệu và câu hỏi kinh doanh](diagrams/overview.png)](diagrams/overview.svg)
 
 Ưu tiên model theo [business decisions và metric framework](plans/business-questions.md). Bronze/Silver tests bảo vệ câu trả lời; số lượng models hoặc test pass tự nó không phải giá trị kinh doanh.
 

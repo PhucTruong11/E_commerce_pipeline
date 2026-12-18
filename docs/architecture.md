@@ -14,7 +14,7 @@ P1: hiệu quả/lỗ, discount, product mix và xu hướng; P2: khách hàng/R
 
 [![Luồng công nghệ và các bước kiểm tra](diagrams/tech-stack-flow.png)](diagrams/tech-stack-flow.svg)
 
-[Overview SVG](diagrams/overview.svg) · [Tech stack flow SVG](diagrams/tech-stack-flow.svg) · [Sơ đồ nền tối](diagrams/architecture.svg) · [Nguồn logo](diagrams/tech-logos.json). Đường xanh lá thể hiện dữ liệu, xanh dương thể hiện điều khiển, đỏ là nhánh lỗi và tím là phần dự kiến.
+[Overview SVG](diagrams/overview.svg) · [Tech stack flow SVG](diagrams/tech-stack-flow.svg). Đường xanh lá thể hiện dữ liệu, xanh dương thể hiện điều khiển/khóa ghi, xanh ngọc là kiểm định/lineage, đỏ là nhánh dừng khi lỗi và tím là phần dự kiến.
 
 Sơ đồ dưới bổ sung các bước kiểm tra, writer lock và publication cần có khi triển khai toàn bộ luồng:
 
