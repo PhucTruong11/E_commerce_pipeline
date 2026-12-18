@@ -4,6 +4,41 @@
 
 Đọc thêm [đối chiếu VN_commerce và quyết định tối ưu](#comparison). Đọc theo thứ tự: [trạng thái](#status) → [yêu cầu](#requirements) → [raw](#raw) → [Bronze](#bronze) → [macros](#macros) → [Silver](#silver) → [Gold](#gold) → [test matrix](#tests) → [cách chạy/checkpoint](#run). [Evidence](#evidence) giữ các kết quả ngày 24/10/2026.
 
+<a id="learning-path"></a>
+## Lộ trình học ELT trong 8 buổi
+
+**Đích cuối** là tự làm lại một pipeline nhỏ từ dữ liệu giả lập, chứng minh số liệu đúng khi chạy lại hoặc gặp lỗi, rồi dùng cùng cách kiểm tra để trả lời B01 trên Gold. Bạn cần giải thích được một dòng bán hàng đi qua những đâu và điều gì có thể khiến đề xuất kinh doanh thay đổi.
+
+Mỗi buổi dự kiến 60–90 phút. Dành 10 phút dự đoán kết quả, 40–60 phút tự làm và phần còn lại kiểm tra, ghi lại lỗi. Các ô dưới đây theo dõi **kỹ năng tự thực hiện**. [Nghiệm thu hiện có](#foundation-acceptance) chỉ mô tả phiên bản đã chạy đến Gold. Phân tích C5, phát hành Gold và DAG Airflow vẫn là việc phía trước.
+
+### Buổi 1–2 · Từ quyết định đến dữ liệu nguồn
+
+- [ ] **1. Viết câu hỏi trước khi viết SQL.** Làm [bài B01 với 3 dòng giả lập](business-questions.md#insight-lab). Vẽ đường đi của `row_id` từ CSV tới báo cáo. Ghi khóa và ý nghĩa một dòng của `customer`, `product`, `region`, `ecom_sales`. Đạt khi giải thích được vì sao một đơn có thể có nhiều dòng và vì sao không được lấy trung bình margin từng dòng.
+- [ ] **2. Dựng nguồn bằng Docker và PostgreSQL.** Đọc [runbook](../docker.md), [khai báo kiểu](../../ingestion/sources/table_contracts.py) và [bootstrap](../../scripts/bootstrap/load_csv.py). Trên môi trường thử riêng, tạo 4 CSV nhỏ theo contract, nạp trong một transaction rồi thử lại cùng đầu vào. Đạt khi lần hai không nhân bản dữ liệu, một batch lỗi được rollback và bạn chỉ ra được đâu là image, container, volume, quyền bootstrap và quyền đọc.
+
+### Buổi 3–4 · Tự viết phần Python Extract và Load
+
+- [ ] **3. Extract từ PostgreSQL.** Viết vòng lặp đọc theo lô bằng Python với cursor giả trước, sau đó thay bằng reader của DB thử. Với 5 dòng và kích thước lô 2, hãy dự đoán số lần ghi, kích thước từng lô và kết quả khi nguồn rỗng. Đối chiếu với `extract_tables` trong [loader](../../ingestion/loaders/postgres_to_duckdb.py). Đạt khi ghi đúng 3 lô 2–2–1, không ghi lô rỗng và giải thích được vì sao 4 bảng thật dùng chung một transaction chỉ đọc `REPEATABLE READ`.
+- [ ] **4. Load vào DuckDB raw.** Viết hàm nhận một lô, kiểm tra số cột, giữ đúng cặp khóa–giá trị, kiểu tiền, null và thêm thông tin lần trích xuất. So với `write_batch`. Thử một lô sai số cột và một lô có cả cột toàn null. Đạt khi dữ liệu hợp lệ mở lại được ở chế độ chỉ đọc, khóa, số dòng, null và tổng tiền khớp nguồn, còn lần lỗi không thay bản tốt trước đó.
+
+**Điểm cần tự giải thích** · Chia lô giúp giới hạn bộ nhớ. Pipeline vẫn đọc toàn bộ snapshot, chưa cần watermark hoặc lookback. `order_date` là ngày kinh doanh kiểu DATE, dùng để nhóm tháng. `_extracted_at` là thời điểm trích xuất theo UTC. Cùng đầu vào có thể sinh `_extraction_id` mới mà số liệu nghiệp vụ vẫn giống nhau.
+
+### Buổi 5–6 · Dùng dbt để biến đổi và kiểm chứng
+
+- [ ] **5. Viết lại đường đi của sales.** Trong bản thực hành biệt lập, dùng `source()` cho raw và `ref()` giữa các model. Tạo [Bronze](#bronze) giữ nguyên dòng, [Silver](#silver) chuẩn hóa nhãn và nối dimension, rồi [Gold](#gold) gồm fact theo `row_id` và mart theo tháng × market × segment. Đạt khi tự viết được một macro chia an toàn, giữ được dòng thiếu product và phát hiện được trường hợp join làm nhân đôi sales.
+- [ ] **6. Chứng minh pipeline đúng.** Dự đoán kết quả trước khi chạy [fixture offline](../docker.md#offline-dbt). Thử trùng khóa, thiếu dimension và chuyển profit giữa hai nhóm mà tổng toàn bảng giữ nguyên. Đạt khi lần lượt chặn trùng khóa, giữ dòng kèm cờ unknown và bắt sai lệch theo nhóm. Đọc [runner](../../scripts/dbt_tasks.py) để chỉ ra test nào chạy, lúc nào đổi con trỏ build, và vì sao build lỗi không được thay bản trước.
+
+### Buổi 7–8 · Đưa kết quả tới người dùng và học điều phối
+
+- [ ] **7. Trả lời B01.** Viết SQL trên một bản Gold được phép đọc, ghi snapshot, phạm vi, kết quả đối soát và bản đề xuất một trang theo [bài thực hành insight](business-questions.md#insight-lab). Đạt khi người khác chạy lại ra cùng số và hiểu nên kiểm tra nhóm nào trước, hoặc vì sao chưa đủ bằng chứng để chọn. Sau B01, luyện lần lượt B02–B04.
+- [ ] **8. Thiết kế và kiểm thử DAG Airflow.** Dựa vào [hợp đồng Airflow](../airflow-docker.md), phác thảo DAG chạy thủ công với một task `refresh` dùng `BudgetDockerOperator` trên platform chung. Mô phỏng task bằng dữ liệu giả, từ extract → đóng kết nối DuckDB → dbt → đối soát → phát hành Gold. Giữ một writer xuyên suốt, bootstrap nằm ngoài DAG. Đạt phần thiết kế khi giải thích được retry sau lỗi giữa chừng và chứng minh bản đọc cũ vẫn dùng được trong mô phỏng. Chỉ đánh dấu đã vận hành khi có lệnh refresh, cơ chế phát hành, DAG thật và bằng chứng chạy lại trong cửa sổ được phép.
+
+### Bài cuối khóa · Tự làm lại mà không nhìn lời giải
+
+1. Tạo bộ dữ liệu thử 4 bảng, gồm nhiều dòng chung đơn, một khóa sản phẩm không khớp và một dòng lỗ. Ghi trước kết quả mong đợi. Giữ bài thử tách khỏi DB và volume dùng chung.
+2. Tự viết lại đoạn Python đọc và nạp theo lô, một nhánh dbt từ raw tới mart và ít nhất một test phát hiện sai số theo nhóm. Chỉ sau lần thử đầu mới đối chiếu code repo hoặc nhờ AI review. Giải thích được đầu vào, đầu ra và đường xử lý lỗi của từng hàm.
+3. Demo ba lần chạy gồm lần đầu, chạy lại cùng dữ liệu, và lần cố ý gây lỗi trước khi cập nhật bản đọc. Nộp sơ đồ, code, bảng đối soát, thiết kế DAG và bản phân tích B01. Ghi riêng phần đã chạy thật, mô phỏng và chưa chạy.
+
 <a id="status"></a>
 ## 1. Hiện trạng và flow
 
